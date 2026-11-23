@@ -62,6 +62,9 @@ export const CHARACTERS: CharacterDef[] = [
   { id: 'ghost',   name: 'Phantom',   color: '#c9c9ff', blurb: 'Quiet. Patient. Always behind you.' },
   { id: 'astro',   name: 'Astro',     color: '#f2f2f2', blurb: 'Zero-G trained. Lands every jump.' },
   { id: 'chef',    name: 'Pizza Chef', color: '#e03c3c', blurb: 'Delivers in 30 seconds or you get marked.' },
+  { id: 'crooner', name: 'Crooner',    color: '#5fb4e8', blurb: 'Sky-blue singer. Holds the high note.' },
+  { id: 'clonk',   name: 'Clonk',      color: '#d1312b', blurb: 'All bricks. All mouth. Nothing to blink.' },
+  { id: 'biscuit', name: 'Officer Biscuit', color: '#2b4fa8', blurb: 'Good dog, bad news. The badge stays on.' },
 ];
 
 export const MATCH = {

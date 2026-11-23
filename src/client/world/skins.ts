@@ -198,6 +198,94 @@ export function buildSkin(skinId: string, team: 0 | 1 = 0): SkinRig {
       face.add(sph(0.12, 14, 8), hat, 0, 0.23, 0, 0, 0, 0, [1.15, 0.6, 1.15]); // puffy top, still under 1.8 m
       break;
     }
+    case 'crooner': { // sky-blue singer bear: silver jacket, swoop of hair, star shades, mic. No glow.
+      const fur = std(color, 0.75), cloth = std(0xe9eef5, 0.7), white = std(0xffffff, 0.5);
+      const silver = std(0xb9c6d6, 0.32, 0.72), light = std(0xc6ecff, 0.6);
+      const mic = std(0x16161c, 0.45, 0.25), grille = std(0xc9d1dc, 0.22, 0.85);
+      const dark = std(0x1b2440, 0.45), hair = std(0x3f8fc8, 0.55), gold = std(0xf5c542, 0.35, 0.55);
+      body.add(box(0.15, 0.58, 0.2), cloth, -0.1, 0.4, 0).add(box(0.15, 0.58, 0.2), cloth, 0.1, 0.4, 0);
+      body.add(box(0.18, 0.1, 0.24), white, -0.1, 0.05, 0.02).add(box(0.18, 0.1, 0.24), white, 0.1, 0.05, 0.02);
+      body.add(box(0.46, 0.56, 0.28), silver, 0, 1.06, 0);
+      body.add(box(0.12, 0.2, 0.02), light, 0, 1.12, 0.145);
+      body.add(box(0.1, 0.14, 0.04), silver, -0.1, 1.28, 0.06, 0, 0, 0.55);
+      body.add(box(0.1, 0.14, 0.04), silver, 0.1, 1.28, 0.06, 0, 0, -0.55);
+      body.add(box(0.08, 0.34, 0.08), fur, -0.26, 1.06, 0.05).add(box(0.08, 0.34, 0.08), fur, 0.26, 1.06, 0.02);
+      body.add(box(0.07, 0.07, 0.07), light, -0.26, 0.86, 0.07).add(box(0.07, 0.07, 0.07), light, 0.26, 0.86, 0.04);
+      body.add(cyl(0.016, 0.016, 0.14, 8), mic, -0.2, 1.16, 0.16);
+      body.add(sph(0.036, 8, 6), grille, -0.2, 1.25, 0.16);
+      for (const [x, y] of [[-0.12, 1.18], [0.1, 1.2], [-0.04, 0.96], [0.13, 1.04], [0, 1.12]] as const) body.add(box(0.018, 0.018, 0.012), white, x, y, 0.146);
+      face.add(sph(0.115, 12, 10), fur, 0, 0.135, 0);
+      face.add(sph(0.042, 8, 6), fur, -0.1, 0.22, 0).add(sph(0.042, 8, 6), fur, 0.1, 0.22, 0);
+      face.add(sph(0.02, 8, 6), dark, -0.1, 0.22, 0.012).add(sph(0.02, 8, 6), dark, 0.1, 0.22, 0.012);
+      face.add(sph(0.075, 10, 8), hair, 0.02, 0.22, -0.015, 0, 0.2, -0.45, [1.35, 0.38, 0.95]);
+      face.add(sph(0.05, 10, 8), light, 0, 0.08, 0.075, 0, 0, 0, [1.15, 0.72, 0.85]);
+      face.add(box(0.028, 0.022, 0.018), dark, 0, 0.09, 0.125);
+      face.add(box(0.05, 0.018, 0.01), dark, 0, 0.045, 0.112);
+      face.add(box(0.062, 0.062, 0.01), gold, -0.042, 0.15, 0.112, 0, 0, Math.PI / 4);
+      face.add(box(0.062, 0.062, 0.01), gold, 0.042, 0.15, 0.112, 0, 0, Math.PI / 4);
+      face.add(box(0.04, 0.01, 0.01), gold, 0, 0.15, 0.116);
+      face.add(box(0.036, 0.036, 0.008), dark, -0.042, 0.15, 0.1).add(box(0.036, 0.036, 0.008), dark, 0.042, 0.15, 0.1);
+      break;
+    }
+    case 'clonk': { // blind red brick brute. Big block hands stay tucked inside the hitbox.
+      const brick = std(color, 0.86, 0.02), dk = std(0x9c1f1b, 0.9, 0.02), hand = std(0xf05a28, 0.78, 0.04);
+      const hi = std(0xe07068, 0.7), mouth = std(0x2a0606, 0.85), tooth = std(0xfffbea, 0.55), tongue = std(0xff8f8f, 0.65);
+      const course = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material = brick) => {
+        body.add(box(w, h, d), mat, x, y, z);
+        body.add(box(Math.max(0.04, w - 0.02), 0.018, Math.max(0.04, d - 0.02)), hi, x, y + h / 2 - 0.011, z);
+      };
+      for (const x of [-0.1, 0.1]) {
+        course(0.16, 0.2, 0.18, x, 0.14, 0);
+        course(0.16, 0.2, 0.18, x, 0.36, 0, dk);
+        course(0.16, 0.16, 0.2, x, 0.54, 0);
+      }
+      course(0.5, 0.15, 0.26, 0, 0.78, 0);
+      course(0.22, 0.15, 0.26, -0.13, 0.94, 0, dk); course(0.22, 0.15, 0.26, 0.13, 0.94, 0, dk);
+      course(0.5, 0.15, 0.26, 0, 1.1, 0);
+      course(0.22, 0.15, 0.26, -0.13, 1.26, 0); course(0.22, 0.15, 0.26, 0.13, 1.26, 0);
+      for (const x of [-0.16, -0.05, 0.05, 0.16]) body.add(box(0.05, 0.03, 0.05), brick, x, 1.35, 0);
+      body.add(box(0.09, 0.28, 0.11), dk, -0.24, 1.16, 0.02).add(box(0.09, 0.28, 0.11), dk, 0.24, 1.16, 0.02);
+      course(0.15, 0.12, 0.13, -0.2, 0.96, 0.06, hand); course(0.15, 0.12, 0.13, 0.2, 0.96, 0.06, hand);
+      for (const x of [-0.24, -0.16, 0.16, 0.24]) body.add(box(0.04, 0.025, 0.04), hand, x, 1.03, 0.06);
+      face.add(box(0.3, 0.2, 0.24), brick, 0, 0.12, 0);
+      face.add(box(0.26, 0.016, 0.2), hi, 0, 0.212, 0);
+      for (const x of [-0.09, 0, 0.09]) face.add(box(0.045, 0.028, 0.045), brick, x, 0.232, 0);
+      face.add(box(0.22, 0.13, 0.03), mouth, 0, 0.09, 0.125);
+      face.add(box(0.12, 0.028, 0.016), tongue, 0, 0.08, 0.142);
+      for (const x of [-0.07, -0.035, 0, 0.035, 0.07]) {
+        face.add(box(0.022, 0.028, 0.012), tooth, x, 0.135, 0.142);
+        face.add(box(0.022, 0.028, 0.012), tooth, x, 0.045, 0.142);
+      }
+      face.add(sph(0.032, 8, 6), hand, -0.16, 0.12, 0).add(sph(0.032, 8, 6), hand, 0.16, 0.12, 0);
+      break;
+    }
+    case 'biscuit': { // dog cop: navy uniform, floppy ears, snout, peaked cap, chest star.
+      const navy = std(color, 0.55), pants = std(0x1f3d86, 0.6), fur = std(0xe9b872, 0.78);
+      const snout = std(0xfbe7c6, 0.7), ear = std(0x9a5b2c, 0.82), dark = std(0x1a1a1a, 0.55);
+      const gold = std(0xf4c542, 0.38, 0.5), white = std(0xfff8ee, 0.6);
+      body.add(box(0.14, 0.56, 0.18), pants, -0.1, 0.4, 0).add(box(0.14, 0.56, 0.18), pants, 0.1, 0.4, 0);
+      body.add(box(0.16, 0.09, 0.24), dark, -0.1, 0.045, 0.03).add(box(0.16, 0.09, 0.24), dark, 0.1, 0.045, 0.03);
+      body.add(box(0.4, 0.56, 0.26), navy, 0, 1.08, 0);
+      body.add(box(0.42, 0.055, 0.28), dark, 0, 0.84, 0);
+      body.add(box(0.055, 0.065, 0.016), gold, 0, 0.84, 0.142);
+      body.add(box(0.06, 0.06, 0.012), gold, 0.09, 1.12, 0.138, 0, 0, Math.PI / 4);
+      body.add(box(0.055, 0.012, 0.01), gold, 0.09, 1.12, 0.144).add(box(0.012, 0.055, 0.01), gold, 0.09, 1.12, 0.144);
+      body.add(box(0.08, 0.34, 0.09), navy, -0.24, 1.06, 0.02).add(box(0.08, 0.34, 0.09), navy, 0.24, 1.06, 0.02);
+      body.add(box(0.07, 0.07, 0.07), fur, -0.24, 0.86, 0.04).add(box(0.07, 0.07, 0.07), fur, 0.24, 0.86, 0.04);
+      body.add(cyl(0.028, 0.016, 0.1, 8), fur, 0, 0.98, -0.16, 1.0, 0, 0);
+      face.add(sph(0.11, 12, 10), fur, 0, 0.13, 0);
+      face.add(sph(0.048, 10, 8), snout, 0, 0.08, 0.08, 0, 0, 0, [1.25, 0.7, 0.9]);
+      face.add(box(0.026, 0.02, 0.016), dark, 0, 0.085, 0.128);
+      face.add(box(0.04, 0.11, 0.028), ear, -0.12, 0.1, -0.01, 0, 0, 0.3);
+      face.add(box(0.04, 0.11, 0.028), ear, 0.12, 0.1, -0.01, 0, 0, -0.3);
+      face.add(box(0.034, 0.04, 0.012), white, -0.04, 0.15, 0.09).add(box(0.034, 0.04, 0.012), white, 0.04, 0.15, 0.09);
+      face.add(box(0.016, 0.022, 0.01), dark, -0.036, 0.148, 0.098).add(box(0.016, 0.022, 0.01), dark, 0.036, 0.148, 0.098);
+      face.add(box(0.18, 0.08, 0.18), navy, 0, 0.22, -0.01);
+      face.add(box(0.24, 0.022, 0.2), dark, 0, 0.175, 0.02);
+      face.add(box(0.16, 0.016, 0.14), gold, 0, 0.188, 0.01);
+      face.add(box(0.035, 0.035, 0.01), gold, 0.03, 0.23, 0.084, 0, 0, Math.PI / 4);
+      break;
+    }
   }
   body.build(inner);
   face.build(head);

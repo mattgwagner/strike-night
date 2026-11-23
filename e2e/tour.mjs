@@ -70,14 +70,16 @@ if (!only || only === 'skins') {
       const m = await import('/src/client/world/skins.ts');
       const c = await import('/src/shared/constants.ts');
       const g = window.strike;
+      const n = c.CHARACTERS.length;
+      const gap = 1.15; // nine across still sit inside the 80° view
       window.__rigs = c.CHARACTERS.map((ch, k) => {
         const rig = m.buildSkin(ch.id, k % 2);
-        rig.group.position.set(-3.75 + k * 1.5, 1, 0.5);
+        rig.group.position.set((k - (n - 1) / 2) * gap, 1, 0.5);
         rig.group.rotation.y = Math.PI; // rigs face -Z at yaw 0; turn them toward the camera
         g.scene.add(rig.group);
         return rig;
       });
-      g.me.body.p = [0, 1, 4.4]; g.me.yaw = 0; g.me.pitch = -0.12;
+      g.me.body.p = [0, 1, 5.4]; g.me.yaw = 0; g.me.pitch = -0.08;
       return true;
     } catch (e) { return String(e); }
   });

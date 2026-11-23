@@ -27,8 +27,8 @@ const join = async (p, name, skin, w) => {
   await p.evaluate(() => { window.strike.input.locked = true; window.strike.setPaused(false); });
 };
 const a = await mk('A'), b = await mk('B');
-await join(a, 'Alpha', 'bot', 'semi');
-await join(b, 'Bravo', 'bear', 'auto');
+await join(a, 'Alpha', process.env.SKIN_A ?? 'bot', 'semi');
+await join(b, 'Bravo', process.env.SKIN_B ?? 'bear', 'auto');
 await a.waitForFunction(() => window.strike.remotes.size === 1, null, { timeout: 10000 });
 await b.waitForFunction(() => window.strike.remotes.size === 1, null, { timeout: 10000 });
 const state = p => p.evaluate(() => { const g = window.strike; const r = [...g.remotes.values()][0]; return { id: g.myId, me: g.me.body.p.map(n => +n.toFixed(2)), hp: g.hp, alive: g.me.alive, remote: r && { id: r.id, p: r.p.map(n => +n.toFixed(2)), hp: r.hp, name: r.name }, rtt: Math.round(g.net.rtt), phase: g.match.phase }; });

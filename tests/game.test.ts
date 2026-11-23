@@ -32,6 +32,14 @@ describe('Game', () => {
     expect('out' in r && r.out.map(o => o.msg.t)).toEqual(['welcome', 'join']);
   });
 
+  it('keeps the skin id it was given, roster or not', () => {
+    const g = new Game();
+    for (const skin of ['crooner', 'clonk', 'biscuit', 'not-a-skin']) {
+      const r = g.join(skin, skin, 0);
+      expect('player' in r && r.player.skin).toBe(skin);
+    }
+  });
+
   it('body mark takes one hit, head mark two, marked out awards a mark', () => {
     const { g, b } = twoPlayers();
     let out = shotAt(g, 1, b, 'body', 2000);
