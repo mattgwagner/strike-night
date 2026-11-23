@@ -209,10 +209,11 @@ export function buildSkin(skinId: string, team: 0 | 1 = 0): SkinRig {
       body.add(box(0.12, 0.2, 0.02), light, 0, 1.12, 0.145);
       body.add(box(0.1, 0.14, 0.04), silver, -0.1, 1.28, 0.06, 0, 0, 0.55);
       body.add(box(0.1, 0.14, 0.04), silver, 0.1, 1.28, 0.06, 0, 0, -0.55);
-      body.add(box(0.08, 0.34, 0.08), fur, -0.26, 1.06, 0.05).add(box(0.08, 0.34, 0.08), fur, 0.26, 1.06, 0.02);
-      body.add(box(0.07, 0.07, 0.07), light, -0.26, 0.86, 0.07).add(box(0.07, 0.07, 0.07), light, 0.26, 0.86, 0.04);
-      body.add(cyl(0.016, 0.016, 0.14, 8), mic, -0.2, 1.16, 0.16);
-      body.add(sph(0.036, 8, 6), grille, -0.2, 1.25, 0.16);
+      body.add(box(0.08, 0.34, 0.08), fur, -0.26, 1.02, 0.04).add(box(0.08, 0.34, 0.08), fur, 0.26, 1.06, 0.02);
+      body.add(box(0.06, 0.2, 0.06), fur, -0.12, 1.36, 0.12);
+      body.add(box(0.06, 0.06, 0.06), light, -0.08, 1.5, 0.16);
+      body.add(box(0.07, 0.07, 0.07), light, 0.26, 0.86, 0.04);
+      body.add(box(0.11, 0.22, 0.11), fur, 0, 1.44, 0.02);
       for (const [x, y] of [[-0.12, 1.18], [0.1, 1.2], [-0.04, 0.96], [0.13, 1.04], [0, 1.12]] as const) body.add(box(0.018, 0.018, 0.012), white, x, y, 0.146);
       face.add(sph(0.115, 12, 10), fur, 0, 0.135, 0);
       face.add(sph(0.042, 8, 6), fur, -0.1, 0.22, 0).add(sph(0.042, 8, 6), fur, 0.1, 0.22, 0);
@@ -225,6 +226,8 @@ export function buildSkin(skinId: string, team: 0 | 1 = 0): SkinRig {
       face.add(box(0.062, 0.062, 0.01), gold, 0.042, 0.15, 0.112, 0, 0, Math.PI / 4);
       face.add(box(0.04, 0.01, 0.01), gold, 0, 0.15, 0.116);
       face.add(box(0.036, 0.036, 0.008), dark, -0.042, 0.15, 0.1).add(box(0.036, 0.036, 0.008), dark, 0.042, 0.15, 0.1);
+      face.add(cyl(0.012, 0.012, 0.08, 8), mic, -0.06, 0.05, 0.13);
+      face.add(sph(0.028, 8, 6), grille, -0.06, 0.1, 0.15);
       break;
     }
     case 'clonk': { // blind red brick brute. Big block hands stay tucked inside the hitbox.
@@ -244,9 +247,10 @@ export function buildSkin(skinId: string, team: 0 | 1 = 0): SkinRig {
       course(0.5, 0.15, 0.26, 0, 1.1, 0);
       course(0.22, 0.15, 0.26, -0.13, 1.26, 0); course(0.22, 0.15, 0.26, 0.13, 1.26, 0);
       for (const x of [-0.16, -0.05, 0.05, 0.16]) body.add(box(0.05, 0.03, 0.05), brick, x, 1.35, 0);
-      body.add(box(0.09, 0.28, 0.11), dk, -0.24, 1.16, 0.02).add(box(0.09, 0.28, 0.11), dk, 0.24, 1.16, 0.02);
-      course(0.15, 0.12, 0.13, -0.2, 0.96, 0.06, hand); course(0.15, 0.12, 0.13, 0.2, 0.96, 0.06, hand);
-      for (const x of [-0.24, -0.16, 0.16, 0.24]) body.add(box(0.04, 0.025, 0.04), hand, x, 1.03, 0.06);
+      course(0.16, 0.22, 0.16, 0, 1.46, 0);
+      body.add(box(0.09, 0.26, 0.11), dk, -0.22, 1.1, 0.06).add(box(0.09, 0.26, 0.11), dk, 0.22, 1.1, 0.06);
+      course(0.16, 0.14, 0.14, -0.22, 0.9, 0.18, hand); course(0.16, 0.14, 0.14, 0.22, 0.9, 0.18, hand);
+      for (const x of [-0.26, -0.18, 0.18, 0.26]) body.add(box(0.04, 0.028, 0.04), hand, x, 0.985, 0.2);
       face.add(box(0.3, 0.2, 0.24), brick, 0, 0.12, 0);
       face.add(box(0.26, 0.016, 0.2), hi, 0, 0.212, 0);
       for (const x of [-0.09, 0, 0.09]) face.add(box(0.045, 0.028, 0.045), brick, x, 0.232, 0);
@@ -272,7 +276,7 @@ export function buildSkin(skinId: string, team: 0 | 1 = 0): SkinRig {
       body.add(box(0.055, 0.012, 0.01), gold, 0.09, 1.12, 0.144).add(box(0.012, 0.055, 0.01), gold, 0.09, 1.12, 0.144);
       body.add(box(0.08, 0.34, 0.09), navy, -0.24, 1.06, 0.02).add(box(0.08, 0.34, 0.09), navy, 0.24, 1.06, 0.02);
       body.add(box(0.07, 0.07, 0.07), fur, -0.24, 0.86, 0.04).add(box(0.07, 0.07, 0.07), fur, 0.24, 0.86, 0.04);
-      body.add(cyl(0.028, 0.016, 0.1, 8), fur, 0, 0.98, -0.16, 1.0, 0, 0);
+      body.add(cyl(0.055, 0.07, 0.2, 10), fur, 0, 1.44, 0);
       face.add(sph(0.11, 12, 10), fur, 0, 0.13, 0);
       face.add(sph(0.048, 10, 8), snout, 0, 0.08, 0.08, 0, 0, 0, [1.25, 0.7, 0.9]);
       face.add(box(0.026, 0.02, 0.016), dark, 0, 0.085, 0.128);
