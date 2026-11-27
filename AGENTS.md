@@ -1,6 +1,6 @@
 # STRIKE NIGHT — agent notes
 
-Family browser paintball FPS for Matt, Amanda and the three boys. Nobody dies: you get marked.
+Family browser paintball FPS for a family of five. Nobody dies: you get marked.
 Live: https://strikenight.redleg.dev · Repo: mattgwagner/strike-night · Worker `strike-night` in the Red Leg Dev CF account.
 
 ## Stack
