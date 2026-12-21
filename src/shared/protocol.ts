@@ -49,7 +49,7 @@ export interface RoundInfo {
 export interface HitReport { id: number; part: 'head' | 'body'; point: Vec3 }
 
 export type ClientMsg =
-  | { t: 'join'; name: string; skin: string; v: number; token?: string }
+  | { t: 'join'; name: string; skin: string; v: number; token?: string; /** Map picked on the join screen; used only by the first person into an empty room. */ map?: string }
   | { t: 'input'; p: Vec3; yaw: number; pitch: number; crouch: boolean; moving: boolean; ground: boolean; w: WeaponId }
   | { t: 'shoot'; w: WeaponId; o: Vec3; d: Vec3; hits: HitReport[] }
   | { t: 'reload' }

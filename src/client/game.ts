@@ -107,9 +107,9 @@ export class Game {
     this.hud.setPaintColor(this.myColor);
     this.hud.onChat = text => this.net.send({ t: 'chat', text });
     this.net = new Net(choice.room);
-    this.net.onStatus = s => this.hud.setStatus(s === 'open' ? `room ${choice.room}` : s === 'connecting' ? 'connecting…' : 'disconnected — retrying');
+    this.net.onStatus = s => this.hud.setStatus(s === 'open' ? `room ${choice.room} · ${this.map.name}` : s === 'connecting' ? 'connecting…' : 'disconnected — retrying');
     this.net.on(m => this.onMsg(m));
-    this.net.connect(choice.name, choice.skin);
+    this.net.connect(choice.name, choice.skin, choice.map);
     this.names.set(-1, choice.name);
     this.grenades = new Grenades(this, choice.skin);
     this.pickups = new Pickups(this);
@@ -183,6 +183,7 @@ export class Game {
     switch (m.t) {
       case 'welcome': {
         this.loadMap(m.map);
+        this.hud.setStatus(`room ${this.net.room} · ${this.map.name}`);
         this.myId = m.id; this.match = m.match;
         for (const r of this.remotes.values()) r.dispose(this.scene);
         this.remotes.clear();
@@ -254,6 +255,7 @@ export class Game {
       case 'map': {
         this.loadMap(m.map);
         this.flash(this.map.name.toUpperCase(), 'new map · warmup');
+        if (this.net.connected) this.hud.setStatus(`room ${this.net.room} · ${this.map.name}`);
         this.hud.chat('·', `Map: ${this.map.name}`);
         break;
       }

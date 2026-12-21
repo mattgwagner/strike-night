@@ -1,10 +1,13 @@
 // Join screen: name, character, primary marker, room code.
 import * as THREE from 'three';
+import { MAPS } from '../../shared/map';
 import { CHARACTERS, DEFAULT_PRIMARY, PRIMARY_WEAPONS, WEAPONS, type WeaponId } from '../../shared/constants';
 import { buildSkin } from '../world/skins';
 import { el, esc } from './hud';
 
-export interface JoinChoice { name: string; skin: string; primary: WeaponId; room: string }
+const MAP_BLURB: Record<string, string> = { arcade: 'Robot pit, ballpark, pizzeria', snowfort: 'Snow forts, sledding hill, shed roof' };
+
+export interface JoinChoice { name: string; skin: string; primary: WeaponId; room: string; /** Used if you are the first one in the room; otherwise you join whatever map it is on. */ map?: string }
 export interface JoinDefaults extends Partial<JoinChoice> { rooms?: string[] }
 
 const MARKER_BLURB: Partial<Record<WeaponId, string>> = {
@@ -38,6 +41,7 @@ export function showJoin(parent: HTMLElement, defaults: JoinDefaults): Promise<J
     const knownWeapon = defaults.primary && PRIMARY_WEAPONS.includes(defaults.primary) ? defaults.primary : DEFAULT_PRIMARY;
     let skin = knownSkin;
     let primary: WeaponId = knownWeapon;
+    let map = defaults.map && MAPS[defaults.map] ? defaults.map : 'arcade';
     const recent = [...new Set((defaults.rooms ?? []).map(cleanRoom))].slice(0, 5);
     const coarse = window.matchMedia('(pointer: coarse)').matches;
 
@@ -59,6 +63,8 @@ export function showJoin(parent: HTMLElement, defaults: JoinDefaults): Promise<J
         <div class="skins">${CHARACTERS.map(c => `<button type="button" class="skin ${c.id === skin ? 'sel' : ''}" data-skin="${c.id}" style="--skin:${c.color}"><b>${esc(c.name)}</b></button>`).join('')}</div>
         <label>Marker</label>
         <div class="weapons">${PRIMARY_WEAPONS.map(w => `<button type="button" class="weapon ${w === primary ? 'sel' : ''}" data-w="${w}">${WEAPONS[w].name}<small style="display:block;font-weight:600;font-size:11px;opacity:0.7;margin-top:2px">${MARKER_BLURB[w] ?? ''}</small></button>`).join('')}</div>
+        <label>Map <small style="font-weight:600;opacity:0.65;text-transform:none;letter-spacing:0">· if you're first in the room · switch any time in the menu (Esc)</small></label>
+        <div class="weapons maps">${Object.values(MAPS).map(m => `<button type="button" class="map ${m.id === map ? 'sel' : ''}" data-map="${m.id}">${esc(m.name)}<small style="display:block;font-weight:600;font-size:11px;opacity:0.7;margin-top:2px">${MAP_BLURB[m.id] ?? ''}</small></button>`).join('')}</div>
         <label for="room">Room</label>
         <div class="room"><input type="text" id="room" maxlength="24" spellcheck="false" autocapitalize="off" value="${esc(defaults.room ?? 'family')}" /></div>
         <p class="invite"></p>
@@ -108,13 +114,17 @@ export function showJoin(parent: HTMLElement, defaults: JoinDefaults): Promise<J
       const n = name.value.trim() || 'Player';
       const r = cleanRoom(room.value);
       root.remove();
-      resolve({ name: n, skin, primary, room: r });
+      resolve({ name: n, skin, primary, room: r, map });
     };
 
     root.querySelectorAll<HTMLButtonElement>('.skin').forEach(b => b.addEventListener('click', () => selectSkin(b.dataset.skin!)));
     root.querySelectorAll<HTMLButtonElement>('.weapon').forEach(b => b.addEventListener('click', () => {
       primary = b.dataset.w as WeaponId;
       root.querySelectorAll('.weapon').forEach(x => x.classList.toggle('sel', x === b));
+    }));
+    root.querySelectorAll<HTMLButtonElement>('.map').forEach(b => b.addEventListener('click', () => {
+      map = b.dataset.map!;
+      root.querySelectorAll('.map').forEach(x => x.classList.toggle('sel', x === b));
     }));
     root.querySelector('.go')!.addEventListener('click', go);
     room.addEventListener('input', () => { paintInvite(); markRoom(); });

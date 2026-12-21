@@ -17,6 +17,8 @@ interface Prefs {
   volume?: number;
   ambient?: boolean;
   rooms?: string[];
+  /** Map picked on the join screen. */
+  map?: string;
   /** Graphics level the player picked in the menu. Never overridden. */
   quality?: Quality;
   /** Set when the frame-rate check picked Low (only when `quality` was never chosen). */
@@ -46,9 +48,10 @@ async function boot() {
     primary: fromUrl && PRIMARY_WEAPONS.includes(fromUrl) ? fromUrl : saved.primary,
     room: params.get('room') ?? saved.rooms?.[0] ?? 'family',
     rooms: saved.rooms ?? [],
+    map: saved.map,
   });
   const rooms = [choice.room, ...(saved.rooms ?? []).filter(r => r !== choice.room)].slice(0, 5);
-  savePrefs({ name: choice.name, skin: choice.skin, primary: choice.primary, rooms });
+  savePrefs({ name: choice.name, skin: choice.skin, primary: choice.primary, rooms, map: choice.map });
   history.replaceState(null, '', `?room=${choice.room}`);
   const explicit = isQuality(saved.quality) ? saved.quality : undefined;
   const quality: Quality = explicit ?? (saved.autoQuality === 'low' || lowEndDevice() ? 'low' : 'high');
@@ -103,13 +106,14 @@ function mountPause(game: Game) {
     <p>Resume locks the mouse so you can aim.</p>
     <div class="menu">
       <div class="stack">
+        <label class="map">Map <select aria-label="Map (switches everyone in the room)">${Object.values(MAPS).map(m => `<option value="${m.id}">${m.name}</option>`).join('')}</select></label>
+        <small class="map-note">Changing the map moves everyone in the room and restarts warmup.</small>
         <label>Look <b class="sens-n"></b><input class="sens" type="range" min="0.0005" max="0.006" step="0.0001" value="${sens}" /></label>
         <label>FOV <b class="fov-n"></b><input class="fov" type="range" min="70" max="110" step="1" value="${fov}" /></label>
         <label>Volume <b class="vol-n"></b><input class="vol" type="range" min="0" max="1" step="0.05" value="${vol}" /></label>
         <label class="check"><input class="ambient" type="checkbox" ${game.sfx.ambient ? 'checked' : ''} /> Ambient hum</label>
         <div class="bots"><span>Bots</span><button type="button" class="alt bots-dec" aria-label="Fewer bots">−</button><b class="bots-n">0</b><button type="button" class="alt bots-inc" aria-label="More bots">+</button><select class="bots-diff" aria-label="Bot difficulty"><option value="easy">Easy</option><option value="normal">Normal</option><option value="hard">Hard</option></select></div>
         <label class="gfx">Graphics <select aria-label="Graphics quality"><option value="high">High</option><option value="low">Low</option></select></label>
-        <label class="map">Map <select aria-label="Map">${Object.values(MAPS).map(m => `<option value="${m.id}">${m.name}</option>`).join('')}</select></label>
         <label class="mode">Mode <select><option value="ffa">Free-for-all</option><option value="tdm">Team paintball</option><option value="elim">Elimination (rounds)</option></select></label>
         <button type="button" class="alt restart">RESTART MATCH</button>
       </div>

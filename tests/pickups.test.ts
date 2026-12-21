@@ -348,3 +348,16 @@ describe('map switch', () => {
     expect(MAPS.snowfort).toBe(SNOWFORT);
   });
 });
+
+describe('join-screen map', () => {
+  it('the first human in picks the map; later joiners do not move the room', () => {
+    const g = new Game('arcade', 1000);
+    expect(types(g.preferMap('snowfort', 1000))[0]).toBe('map');
+    expect(g.map.id).toBe('snowfort');
+    const a = g.join('Alice', 'bot', 1000);
+    if ('error' in a) throw new Error();
+    expect(g.preferMap('arcade', 2000)).toEqual([]);
+    expect(g.map.id).toBe('snowfort');
+    expect(g.preferMap(42, 2000)).toEqual([]);
+  });
+});

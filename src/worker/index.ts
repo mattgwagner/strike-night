@@ -62,7 +62,9 @@ export class Room extends DurableObject<Env> {
     if (msg.t === 'join') {
       if (msg.v !== PROTOCOL_VERSION) { this.send(ws, { t: 'error', msg: 'update' }); try { ws.close(4001, 'update'); } catch { /* gone */ } return; }
       if (a && this.game.players.has(a.id)) this.flush(this.game.leave(a.id));
-      const r = (msg.token && this.game.rejoin(msg.token, now)) || this.game.join(msg.name, msg.skin, now);
+      const back = msg.token ? this.game.rejoin(msg.token, now) : null;
+      if (!back) this.flush(this.game.preferMap(msg.map, now));
+      const r = back || this.game.join(msg.name, msg.skin, now);
       if ('error' in r) { this.send(ws, { t: 'error', msg: r.error }); return; }
       const old = this.sockets.get(r.player.id);
       if (old && old !== ws) { try { old.close(4000, 'replaced'); } catch { /* gone */ } }

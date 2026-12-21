@@ -21,8 +21,8 @@ export class Net {
   private pingTimer: ReturnType<typeof setTimeout> | null = null;
   token = '';
 
-  connect(name: string, skin: string) {
-    this.joinMsg = { t: 'join', name, skin, v: PROTOCOL_VERSION };
+  connect(name: string, skin: string, map?: string) {
+    this.joinMsg = { t: 'join', name, skin, v: PROTOCOL_VERSION, map };
     this.open();
   }
 

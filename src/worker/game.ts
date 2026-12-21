@@ -85,6 +85,12 @@ export class Game {
   /** Holds a weapon it may fire: loadout weapons always, found ones only after a pickup this life. */
   private owns(p: ServerPlayer, w: WeaponId): boolean { return !WEAPONS[w].found || p.found.includes(w); }
 
+  /** The join screen's map: honoured only when no human is in the room yet, so a late joiner never moves a match. */
+  preferMap(id: unknown, now: number): Outbox {
+    if (typeof id !== 'string' || this.humanCount() > 0) return [];
+    return this.setMap(id, now);
+  }
+
   /** Switch the room to another map: fresh pickups, grenades and smoke, back to warmup, everyone respawned there. */
   setMap(id: string, now: number): Outbox {
     const map = MAPS[id];
