@@ -20,12 +20,12 @@ export const PLAYER = {
 } as const;
 
 // Paintball markers. Ids are what goes on the wire; names are what players see.
-export type WeaponId = 'tag' | 'pistol' | 'semi' | 'auto' | 'pump';
+export type WeaponId = 'tag' | 'pistol' | 'semi' | 'auto' | 'pump' | 'dual' | 'launcher';
 
 export interface WeaponDef {
   id: WeaponId;
   name: string;
-  slot: 1 | 2 | 3;        // 1 primary marker, 2 sidearm, 3 hand tag
+  slot: 1 | 2 | 3 | 4;    // 1 primary marker, 2 sidearm, 3 hand tag, 4 power weapon (found on the map)
   damage: number;         // hits taken off per ball (PLAYER.maxHp = 3)
   headshot: number;       // multiplier for a head mark (rounded)
   pellets: number;        // balls per trigger pull
@@ -40,6 +40,10 @@ export interface WeaponDef {
   speedMul: number;       // movement speed multiplier while held
   recoil: number;         // pitch kick per shot (radians)
   scope?: number;         // FOV multiplier when scoped
+  /** Only from a weapon pad on the map, never in the loadout; lost when you are marked. */
+  found?: boolean;
+  /** Fires a server-simulated splat ball (projectiles.ts SPLAT) instead of a hitscan ball. */
+  proj?: boolean;
 }
 
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
@@ -48,10 +52,15 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   semi:   { id: 'semi',   name: 'Semi Marker', slot: 1, damage: 1, headshot: 2, pellets: 1, fireMs: 200,  auto: false, mag: 20, reserve: 120, reloadMs: 2000, spread: 0.004,  moveSpread: 0.04, range: 120, speedMul: 0.95, recoil: 0.012 },
   auto:   { id: 'auto',   name: 'Auto Marker', slot: 1, damage: 1, headshot: 2, pellets: 1, fireMs: 100,  auto: true,  mag: 30, reserve: 150, reloadMs: 2400, spread: 0.012,  moveSpread: 0.06, range: 100, speedMul: 0.92, recoil: 0.014 },
   pump:   { id: 'pump',   name: 'Pump Marker', slot: 1, damage: 3, headshot: 1, pellets: 1, fireMs: 1000, auto: false, mag: 10, reserve: 60,  reloadMs: 3000, spread: 0.0015, moveSpread: 0.12, range: 200, speedMul: 0.88, recoil: 0.05, scope: 0.3 },
+  // found on the map: dual sidearms replace the sidearm, the launcher takes slot 4
+  dual:   { id: 'dual',   name: 'Dual Sidearms', slot: 2, damage: 1, headshot: 2, pellets: 1, fireMs: 120, auto: true, mag: 16, reserve: 64, reloadMs: 1800, spread: 0.02, moveSpread: 0.05, range: 60, speedMul: 1.0, recoil: 0.01, found: true },
+  launcher: { id: 'launcher', name: 'Splat Launcher', slot: 4, damage: 2, headshot: 1, pellets: 1, fireMs: 850, auto: false, mag: 3, reserve: 6, reloadMs: 2200, spread: 0.004, moveSpread: 0.03, range: 80, speedMul: 0.86, recoil: 0.07, found: true, proj: true },
 };
 
 export const PRIMARY_WEAPONS: WeaponId[] = ['semi', 'auto', 'pump'];
 export const DEFAULT_PRIMARY: WeaponId = 'semi';
+/** Weapons that only come from a pad on the map. */
+export const FOUND_WEAPONS: WeaponId[] = ['dual', 'launcher'];
 
 // Playable characters. Purely cosmetic; the world agent gives each a mesh.
 export interface CharacterDef { id: string; name: string; color: string; blurb: string }

@@ -8,6 +8,8 @@ import type { Vec3 } from './protocol';
 
 export type GrenadeKind = 'paint' | 'smoke';
 export const GRENADE_KINDS: GrenadeKind[] = ['paint', 'smoke'];
+/** Anything that flies: thrown grenades plus the Splat Launcher's ball. */
+export type ProjKind = GrenadeKind | 'splat';
 
 export const GRENADE = {
   radius: 0.12,          // collision sphere (m)
@@ -38,6 +40,16 @@ export const SMOKE = {
   fuseMs: 3000,          // pops on landing, or after this if it never lands
 } as const;
 
+/** Splat Launcher ball: flies fast and flat, bursts on the first thing it touches. */
+export const SPLAT = {
+  speed: 30,             // m/s out of the barrel
+  gravityMul: 0.4,       // a gentle drop: aim a little high past 20 m
+  radius: 2.6,           // splash reach (line of sight from the burst)
+  damage: 2,             // splash hits
+  direct: 3,             // the player it touched: out
+  lifeMs: 3000,
+} as const;
+
 /** Each player carries this many per life. */
 export const GRENADES_PER_LIFE: Record<GrenadeKind, number> = { paint: 1, smoke: 1 };
 
@@ -63,6 +75,26 @@ export function throwVelocity(d: Vec3, power: number): Vec3 {
   const yawX = h > 1e-6 ? n[0] / h : 0, yawZ = h > 1e-6 ? n[2] / h : -1;
   const cp = Math.cos(pitch);
   return [yawX * cp * speed, Math.sin(pitch) * speed, yawZ * cp * speed];
+}
+
+/** Splat Launcher ball velocity along unit direction `d`. */
+export function splatVelocity(d: Vec3): Vec3 {
+  const l = Math.hypot(d[0], d[1], d[2]) || 1;
+  return [d[0] / l * SPLAT.speed, d[1] / l * SPLAT.speed, d[2] / l * SPLAT.speed];
+}
+
+/** Does segment a→b pass through an axis-aligned box grown by r? Returns the entry fraction 0..1 or null. */
+export function segmentHitsBox(a: Vec3, b: Vec3, min: Vec3, max: Vec3, r = 0): number | null {
+  let t0 = 0, t1 = 1;
+  for (let i = 0; i < 3; i++) {
+    const d = b[i] - a[i], lo = min[i] - r, hi = max[i] + r;
+    if (Math.abs(d) < 1e-9) { if (a[i] < lo || a[i] > hi) return null; continue; }
+    let ta = (lo - a[i]) / d, tb = (hi - a[i]) / d;
+    if (ta > tb) [ta, tb] = [tb, ta];
+    t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+    if (t0 > t1) return null;
+  }
+  return t0;
 }
 
 /** Closest point on a box to p. */
@@ -110,14 +142,14 @@ function resolveSphereBox(s: ProjState, r: number, b: MapBox): Vec3 | null {
  * returns `s`. Substeps internally so the result is independent of frame rate
  * for a fixed dt.
  */
-export function stepProjectile(s: ProjState, dt: number, boxes: MapBox[], half = Infinity): ProjState {
+export function stepProjectile(s: ProjState, dt: number, boxes: MapBox[], half = Infinity, gravityMul = 1): ProjState {
   const r = GRENADE.radius;
   const speed = Math.hypot(s.v[0], s.v[1], s.v[2]);
   const n = Math.max(1, Math.ceil((speed * dt) / GRENADE.maxStep));
   const h = dt / n;
   s.landed = false;
   for (let k = 0; k < n; k++) {
-    s.v[1] -= GRENADE.gravity * h;
+    s.v[1] -= GRENADE.gravity * gravityMul * h;
     s.p[0] += s.v[0] * h; s.p[1] += s.v[1] * h; s.p[2] += s.v[2] * h;
     let bounced = false;
     for (const b of boxes) {

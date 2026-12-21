@@ -429,6 +429,13 @@ export class Fx {
     flashTex?.dispose(); flashTex = null;
   }
 
+  /** New map: splats ray against its boxes; the old map's splats go. */
+  setBoxes(boxes: MapBox[]) {
+    this.boxes = boxes;
+    this.dcAge.fill(1e9); this.dcAlpha.fill(0);
+    (this.dcGeo.getAttribute('aAlpha') as THREE.BufferAttribute).needsUpdate = true;
+  }
+
   // ----- internals -----------------------------------------------------------
 
   private decal(x: number, y: number, z: number, n: [number, number, number], r: number, color: THREE.Color) {

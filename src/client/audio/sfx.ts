@@ -145,6 +145,12 @@ export class Sfx {
       case 'pistol': this.noise(0.06, 0.38 * att, 2200, 300, pan, 3); this.tone(260, 0.05, 0.2 * att, 'triangle', 0.5, pan); break;
       case 'semi': this.noise(0.07, 0.45 * att, 2600, 250, pan, 3); this.tone(200, 0.06, 0.28 * att, 'triangle', 0.45, pan); break;
       case 'auto': this.noise(0.06, 0.4 * att, 2800, 300, pan, 3); this.tone(220, 0.05, 0.22 * att, 'triangle', 0.5, pan); break;
+      case 'dual': this.noise(0.05, 0.34 * att, 2400, 350, pan, 3); this.tone(300, 0.04, 0.18 * att, 'triangle', 0.5, pan); break;
+      case 'launcher':
+        // a deep thump and a rising whoosh
+        this.noise(0.18, 0.6 * att, 900, 60, pan, 1.5); this.tone(90, 0.18, 0.45 * att, 'sine', 0.5, pan);
+        this.tone(300, 0.22, 0.08 * att, 'sine', 2.2, pan);
+        break;
       case 'pump':
         this.noise(0.12, 0.55 * att, 1800, 150, pan, 2); this.tone(150, 0.1, 0.35 * att, 'triangle', 0.4, pan);
         // rack the pump
@@ -153,6 +159,25 @@ export class Sfx {
         break;
     }
   }
+
+  // ----- pickups -----
+  /** You (distance 0) or someone nearby took a pickup. */
+  pickup(kind: string, distance = 0) {
+    const att = 1 / (1 + distance * 0.12);
+    if (att < 0.1) return;
+    if (kind === 'pod') { this.tone(660, 0.08, 0.2 * att, 'triangle', 1.3); setTimeout(() => this.tone(880, 0.08, 0.18 * att, 'triangle', 1.2), 70); return; }
+    if (kind === 'dual' || kind === 'launcher') { this.noise(0.06, 0.25 * att, 3000, 800, 0, 4); setTimeout(() => this.noise(0.05, 0.3 * att, 2200, 600, 0, 4), 120); this.tone(330, 0.15, 0.15 * att, 'square', 1.5); return; }
+    // power-ups: a bright arpeggio
+    [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => this.tone(f, 0.12, 0.16 * att, 'triangle', 1.05), i * 60));
+  }
+  /** A shield took a hit. */
+  shieldPop(distance = 0) {
+    const att = 1 / (1 + distance * 0.1);
+    this.tone(1200, 0.25, 0.25 * att, 'sine', 0.3);
+    this.noise(0.12, 0.2 * att, 6000, 2000, 0, 2);
+  }
+  /** Jump pad launch. */
+  boing() { this.tone(180, 0.35, 0.3, 'sine', 3.5); this.noise(0.1, 0.18, 1500, 200, 0, 2); }
 
   // ----- grenades -----
   /** Your own throw: a short whoosh. */

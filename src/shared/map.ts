@@ -3,8 +3,9 @@
 // Ramps and stairs are stacks of thin boxes. Units are metres, +Y is up,
 // -Z is north (yaw 0 looks north).
 import type { Vec3 } from './protocol';
+import type { JumpPad, PickupSpot } from './pickups';
 
-export type Zone = 'arena' | 'ballpark' | 'pizzeria' | 'dock' | 'mid' | 'outer';
+export type Zone = 'arena' | 'ballpark' | 'pizzeria' | 'dock' | 'mid' | 'outer' | 'snow';
 
 export interface MapBox {
   min: Vec3;
@@ -38,6 +39,12 @@ export interface MapData {
   lights: PointLight[];
   /** Ambient colour + sky hint for the renderer. */
   sky: { top: string; bottom: string; ambient: string; fog: number };
+  /** Paint pods, weapon pads and power-ups. Index = spot id on the wire. */
+  pickups?: PickupSpot[];
+  /** Launch pads (drawn by the client, applied by the local player's physics). */
+  pads?: JumpPad[];
+  /** Falling particles drawn by the client. */
+  weather?: 'snow';
 }
 
 export function box(min: Vec3, max: Vec3, extra: Omit<MapBox, 'min' | 'max'> = {}): MapBox {
@@ -410,6 +417,181 @@ export const ARCADE: MapData = {
     { p: [0, 5, 20], color: '#8fb0ff', intensity: 350, distance: 22 },
   ],
   sky: { top: '#03040e', bottom: '#141a3a', ambient: '#4a4f6a', fog: 110 },
+  pickups: [
+    // the launcher sits in the middle of mid: everyone sees who has it
+    { p: [0, 1, 0], kind: 'launcher' },
+    { p: [17, 2.5, 12.1], kind: 'dual' },              // dock catwalk
+    { p: [-22.5, PIT.y, -15.5], kind: 'speed' },       // pit floor, by the hammer
+    { p: [17.5, 0.25, -17.5], kind: 'double' },        // pitcher's mound
+    { p: [-24, 0.5, 19], kind: 'shield' },             // pizzeria stage
+    // paint pods in every arm and quarter (none on the west strip at z = 0: e2e fights there)
+    { p: [0, 0, -19], kind: 'pod' },
+    { p: [0, 0, 20], kind: 'pod' },
+    { p: [19, 0, 0], kind: 'pod' },
+    { p: [-21, 0, 3.5], kind: 'pod' },
+    { p: [-16, PIT.y, -16.5], kind: 'pod' },
+    { p: [-18, 0, 22], kind: 'pod' },
+    { p: [20, 1, 26], kind: 'pod' },
+    { p: [20.5, 0, -19.5], kind: 'pod' },
+  ],
+  pads: [
+    // launch onto the arena tower (6 m) and the dock tower (5 m): perches over mid
+    { min: [-10.7, 0, -6.2], max: [-9.3, 0.3, -4.8], v: [0, 17, -4] },
+    { min: [9.3, 0, 4.8], max: [10.7, 0.3, 6.2], v: [0, 15.5, 4] },
+  ],
 };
 
-export const MAPS: Record<string, MapData> = { arcade: ARCADE };
+// ---------------------------------------------------------------------------
+// Snow Fort: a 40 m winter backyard at night. Two snow forts face each other
+// across a sledding hill (west = Night, east = Day). North: a frozen pond and
+// the big tree. South: a shed with a flat roof you reach from the jump pads.
+// Forts, banks and snowmen are turned 180° copies, and the pond and shed sit on
+// the centre line, so neither side is closer to anything.
+// ---------------------------------------------------------------------------
+const SH = 20;
+const SWALL = 3;
+
+/** Both copies of a box: as given, and turned 180° about the centre. */
+function both(b: MapBox): MapBox[] {
+  return [b, { ...b, min: [-b.max[0], b.min[1], -b.max[2]], max: [-b.min[0], b.max[1], -b.min[2]] }];
+}
+
+/** One snow fort with its front wall at x = fx, facing east. Mirrored for the east side with both(). */
+function westFort(): MapBox[] {
+  const fx = -10, top = 1.4;
+  const out: MapBox[] = [
+    // front wall with a gate in the middle, side walls back toward the fence
+    block(fx, 0, -3.6, 0.8, top, 4.8, { mat: 'snow', tag: 'fort' }),
+    block(fx, 0, 3.6, 0.8, top, 4.8, { mat: 'snow', tag: 'fort' }),
+    block(-14, 0, -6, 8.8, top, 0.8, { mat: 'snow', tag: 'fort' }),
+    block(-14, 0, 6, 8.8, top, 0.8, { mat: 'snow', tag: 'fort' }),
+    // watchtower at the back: a platform, a stair up from the yard, parapets
+    block(-16.5, 0, 0, 3, 2, 4, { mat: 'packed', tag: 'tower' }),
+    ...stairs([-15, 0, 0], 'x+', 4, 2, 2, 'packed'),
+    block(-16.5, 2, -1.85, 3, 0.9, 0.3, { mat: 'snow' }),
+    block(-16.5, 2, 1.85, 3, 0.9, 0.3, { mat: 'snow' }),
+    block(-17.85, 2, 0, 0.3, 0.9, 3.4, { mat: 'snow' }),
+    // string lights along the front wall and the tower rail
+    box([fx - 0.45, top - 0.06, -6], [fx - 0.38, top, -1.2], { mat: 'lights', nocollide: true, tag: 'xmas' }),
+    box([fx - 0.45, top - 0.06, 1.2], [fx - 0.38, top, 6], { mat: 'lights', nocollide: true, tag: 'xmas' }),
+    box([-18, 2.84, -2.02], [-15, 2.9, -1.95], { mat: 'lights', nocollide: true, tag: 'xmas' }),
+  ];
+  // crenellations on the front wall: shoot through the gaps
+  for (const z of [-5.6, -4.2, -2.8, -1.4, 1.4, 2.8, 4.2, 5.6]) out.push(block(fx, top, z, 0.8, 0.55, 0.6, { mat: 'snow' }));
+  return out;
+}
+
+const snowFloor: MapBox[] = [
+  box([-SH, -2.5, -SH], [SH, 0, SH], { mat: 'snow', zone: 'snow' }),
+  box([-SH - 1, -2.5, -SH - 1], [SH + 1, SWALL, -SH], { mat: 'fence', tag: 'outer-wall' }),
+  box([-SH - 1, -2.5, SH], [SH + 1, SWALL, SH + 1], { mat: 'fence', tag: 'outer-wall' }),
+  box([-SH - 1, -2.5, -SH], [-SH, SWALL, SH], { mat: 'fence', tag: 'outer-wall' }),
+  box([SH, -2.5, -SH], [SH + 1, SWALL, SH], { mat: 'fence', tag: 'outer-wall' }),
+];
+
+const snowMid: MapBox[] = [
+  // the sledding hill: three terraces, launcher on top
+  // (terrace edges on whole metres: the 1 m nav grid samples at half-metres)
+  block(0, 0, 0, 10, 0.5, 8, { mat: 'snow', tag: 'hill' }),
+  block(0, 0.5, 0, 8, 0.5, 6, { mat: 'snow', tag: 'hill' }),
+  block(0, 1, 0, 6, 0.5, 4, { mat: 'snow', tag: 'hill' }),
+  // a sled left on the hill (low cover on top)
+  block(0, 1.5, -1.3, 1.6, 0.35, 0.7, { mat: 'sled', tag: 'sled' }),
+  ...both(block(-6.5, 0, -8, 2.4, 0.9, 1, { mat: 'snow', tag: 'bank' })),
+  ...both(block(6.5, 0, -8, 2.4, 0.9, 1, { mat: 'snow', tag: 'bank' })),
+  ...both(block(-6, 0, 5, 0.9, 1.75, 0.9, { tag: 'snowman' })),
+  ...both(block(-14, 0, -10, 0.9, 1.75, 0.9, { tag: 'snowman' })),
+];
+
+const pond: MapBox[] = [
+  box([-7, 0, -17], [7, 0.02, -11], { mat: 'ice', nocollide: true, tag: 'pond' }),
+  // snowbanks around the ice
+  block(-8, 0, -14, 1, 0.7, 5, { mat: 'snow', tag: 'bank' }),
+  block(8, 0, -14, 1, 0.7, 5, { mat: 'snow', tag: 'bank' }),
+  block(-3.5, 0, -10.4, 3, 0.7, 0.8, { mat: 'snow', tag: 'bank' }),
+  block(3.5, 0, -17.6, 3, 0.7, 0.8, { mat: 'snow', tag: 'bank' }),
+  // the big tree behind the pond
+  block(-12, 0, -17, 1.6, 5, 1.6, { tag: 'xmastree' }),
+];
+
+// the shed, south side: two doors, a flat roof the jump pads reach
+const SHED = { x0: -5, x1: 5, z0: 11, z1: 17.5, h: 3 };
+const shed: MapBox[] = [
+  box([SHED.x0, 0, SHED.z0], [-1.5, SHED.h, SHED.z0 + 0.3], { mat: 'shed' }),
+  box([1.5, 0, SHED.z0], [SHED.x1, SHED.h, SHED.z0 + 0.3], { mat: 'shed' }),
+  box([-1.5, 2.4, SHED.z0], [1.5, SHED.h, SHED.z0 + 0.3], { mat: 'shed' }),
+  box([SHED.x0, 0, SHED.z1 - 0.3], [SHED.x1, SHED.h, SHED.z1], { mat: 'shed' }),
+  // side walls: a door in the west wall, a window you can shoot through in the east wall
+  box([SHED.x0, 0, SHED.z0], [SHED.x0 + 0.3, SHED.h, 13], { mat: 'shed' }),
+  box([SHED.x0, 0, 15], [SHED.x0 + 0.3, SHED.h, SHED.z1], { mat: 'shed' }),
+  box([SHED.x0, 2.4, 13], [SHED.x0 + 0.3, SHED.h, 15], { mat: 'shed' }),
+  box([SHED.x1 - 0.3, 0, SHED.z0], [SHED.x1, 1, SHED.z1], { mat: 'shed' }),
+  box([SHED.x1 - 0.3, 1, SHED.z0], [SHED.x1, 2.2, 13], { mat: 'shed' }),
+  box([SHED.x1 - 0.3, 1, 15], [SHED.x1, 2.2, SHED.z1], { mat: 'shed' }),
+  box([SHED.x1 - 0.3, 1, 13], [SHED.x1, 2.2, 15], { mat: 'glass', shootThrough: true }),
+  box([SHED.x1 - 0.3, 2.2, SHED.z0], [SHED.x1, SHED.h, SHED.z1], { mat: 'shed' }),
+  // roof: walkable, with a low lip at the front
+  box([SHED.x0 - 0.2, SHED.h, SHED.z0 - 0.2], [SHED.x1 + 0.2, SHED.h + 0.2, SHED.z1 + 0.2], { mat: 'snow', tag: 'roof' }),
+  box([SHED.x0 - 0.2, SHED.h + 0.2, SHED.z0 - 0.2], [SHED.x1 + 0.2, SHED.h + 0.6, SHED.z0 + 0.1], { mat: 'snow' }),
+  box([SHED.x0 - 0.2, SHED.h - 0.08, SHED.z0 - 0.3], [SHED.x1 + 0.2, SHED.h, SHED.z0 - 0.22], { mat: 'lights', nocollide: true, tag: 'xmas' }),
+  // inside: a workbench, a sled rack, boxes
+  block(-3, 0, 16.8, 3, 0.9, 0.8, { mat: 'wood', tag: 'bench' }),
+  block(3.6, 0, 16.4, 1.4, 1.6, 1.4, { mat: 'crate', tag: 'crate' }),
+  block(-4.1, 0, 12.2, 1, 1.2, 1, { mat: 'crate', tag: 'crate' }),
+  block(2.2, 0, 12.6, 0.4, 1.8, 2.2, { mat: 'sled', tag: 'rack' }),
+  // cover outside the shed corners
+  block(-8, 0, 18.4, 2.2, 1.1, 1, { mat: 'wood', tag: 'woodpile' }),
+  block(8, 0, 10, 1, 1.1, 2.2, { mat: 'wood', tag: 'woodpile' }),
+];
+
+const snowBoxes: MapBox[] = zoned('snow', [
+  ...snowFloor,
+  ...westFort().flatMap(both),
+  ...snowMid,
+  ...pond,
+  block(12, 0, 17, 1.6, 5, 1.6, { tag: 'xmastree' }),
+  ...shed,
+]);
+
+const sspawn = (x: number, z: number, team: 0 | 1): SpawnPoint => ({ p: [x, 0, z], yaw: face(x, z), team });
+
+export const SNOWFORT: MapData = {
+  id: 'snowfort',
+  name: 'Snow Fort',
+  half: SH,
+  boxes: snowBoxes,
+  spawns: [
+    sspawn(-12.5, -4, 0), sspawn(-12.5, 4, 0), sspawn(-18.5, -4.5, 0), sspawn(-18.5, 4.5, 0), sspawn(-18, -15, 0), sspawn(-17, 15, 0),
+    sspawn(12.5, 4, 1), sspawn(12.5, -4, 1), sspawn(18.5, 4.5, 1), sspawn(18.5, -4.5, 1), sspawn(18, 15, 1), sspawn(17, -15, 1),
+  ],
+  lights: [
+    { p: [0, 12, 0], color: '#cfe0ff', intensity: 800, distance: 45 },          // the moon over the hill
+    { p: [-14, 4, 0], color: '#ffb35a', intensity: 350, distance: 18 },         // west fort lanterns
+    { p: [14, 4, 0], color: '#ffb35a', intensity: 350, distance: 18 },
+    { p: [0, 2.6, 14.2], color: '#ffd08a', intensity: 450, distance: 12 },      // shed bulb
+    { p: [-12, 5.5, -17], color: '#ff4a4a', intensity: 350, distance: 12, flicker: true }, // tree lights
+    { p: [12, 5.5, 17], color: '#4aff7a', intensity: 350, distance: 12, flicker: true },
+    { p: [0, 3, -14], color: '#7ad8ff', intensity: 400, distance: 18 },          // ice glow
+  ],
+  sky: { top: '#040818', bottom: '#1c2a4c', ambient: '#3c4868', fog: 85 },
+  weather: 'snow',
+  pickups: [
+    { p: [0, 1.5, 0.5], kind: 'launcher' },          // top of the hill
+    { p: [0, 0, 14.5], kind: 'dual' },               // inside the shed
+    { p: [0, 0, -13.5], kind: 'speed' },             // on the ice
+    { p: [0, SHED.h + 0.2, 15], kind: 'double' },    // shed roof
+    { p: [-17, 0, 17.5], kind: 'shield' },
+    { p: [17, 0, -17.5], kind: 'shield' },
+    { p: [-13, 0, 4], kind: 'pod' }, { p: [13, 0, -4], kind: 'pod' },
+    { p: [-5, 0, -13.5], kind: 'pod' }, { p: [5, 0, 9], kind: 'pod' },
+    { p: [-8.5, 0, 11], kind: 'pod' }, { p: [8.5, 0, -11], kind: 'pod' },
+  ],
+  pads: [
+    // up onto the shed roof from either side
+    { min: [-9.2, 0, 13.8], max: [-7.8, 0.3, 15.2], v: [5, 12.5, 0] },
+    { min: [7.8, 0, 13.8], max: [9.2, 0.3, 15.2], v: [-5, 12.5, 0] },
+  ],
+};
+
+export const MAPS: Record<string, MapData> = { arcade: ARCADE, snowfort: SNOWFORT };
+export const MAP_IDS = Object.keys(MAPS);

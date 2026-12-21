@@ -61,11 +61,19 @@ const MATS: Record<string, MatDef> = {
   dark:      { color: 0x15161a, rough: 0.9 },
   trailer:   { color: 0xb8bcc6, rough: 0.6, metal: 0.2, tex: 'trailer', scale: 2 },
   grate:     { color: 0xc8a020, rough: 0.5, metal: 0.6, tex: 'grate', scale: 0.8 },
+  // Snow Fort
+  snow:      { color: 0xaebbd6, rough: 1 },   // moonlit, not noon: pure white blows out under ACES
+  packed:    { color: 0x8e9cba, rough: 0.9 },
+  ice:       { color: 0x9fd8ff, rough: 0.08, metal: 0.2, emissive: 0x1a4a70, glow: 0.5 },
+  fence:     { color: 0x6b4a2e, rough: 0.9, tex: 'wood', scale: 1.2 },
+  shed:      { color: 0xa83a2a, rough: 0.85, tex: 'wood', scale: 1.5 },
+  sled:      { color: 0xd22a2a, rough: 0.5 },
+  lights:    { color: 0xffffff, emissive: 0xffffff, glow: 1, basic: true },
   default:   { color: 0x888888, rough: 0.8 },
 };
 
 /** Tags whose box is replaced entirely by a custom mesh. */
-const REPLACED = new Set(['animatronic', 'marquee', 'scoreboard', 'scorescreen']);
+const REPLACED = new Set(['animatronic', 'marquee', 'scoreboard', 'scorescreen', 'snowman', 'xmastree', 'xmas']);
 
 export interface BuiltWorld { group: THREE.Group; dispose(): void; tick(dt: number, t: number): void; setQuality(q: Quality): void }
 
@@ -119,7 +127,13 @@ export function buildWorld(map: MapData, scene: THREE.Scene): BuiltWorld {
     if (b.tag === 'marquee') group.add(marquee(b, keep, animators));
     if (b.tag === 'scoreboard') group.add(signPlane(b, ballparkBoard(), keep));
     if (b.tag === 'scorescreen') group.add(signPlane(b, pitScreen(), keep));
+    if (b.tag === 'snowman') group.add(snowman(b, keep));
+    if (b.tag === 'xmastree') group.add(xmasTree(b, keep, animators));
   }
+  const strings = map.boxes.filter(b => b.tag === 'xmas');
+  if (strings.length) group.add(stringLights(strings, keep, animators));
+  const snowfall = map.weather === 'snow' ? snow(map, keep, animators) : null;
+  if (snowfall) group.add(snowfall);
 
   // --- lights ---------------------------------------------------------------
   const lights: THREE.PointLight[] = [];
@@ -168,6 +182,7 @@ export function buildWorld(map: MapData, scene: THREE.Scene): BuiltWorld {
       const low = q === 'low';
       for (const pl of lights) pl.visible = lowLights.includes(pl) === low;
       lowFill.visible = low;
+      if (snowfall) snowfall.geometry.setDrawRange(0, low ? SNOW_FLAKES / 3 : SNOW_FLAKES);
       // Lambert twins of the PBR materials: same colours, maps and glow, far cheaper per pixel
       group.traverse(o => {
         const m = o as THREE.Mesh;
@@ -460,6 +475,129 @@ const centre = (b: MapBox) => new THREE.Vector3((b.min[0] + b.max[0]) / 2, b.min
 
 type Keep = <T extends { dispose(): void }>(x: T) => T;
 type Anim = Array<(dt: number, t: number) => void>;
+
+// ----- Snow Fort props --------------------------------------------------------
+
+/** Three snowballs, coal eyes, a carrot and a hat, inside the box. */
+function snowman(b: MapBox, keep: Keep): THREE.Object3D {
+  const c = centre(b);
+  const y0 = b.min[1];
+  const white = 0xf4f8ff, coal = 0x1a1a1e, carrot = 0xff7a1a;
+  const geo = keep(mergeGeometries([
+    part(new THREE.SphereGeometry(0.43, 18, 12), white, 0, 0.42, 0),
+    part(new THREE.SphereGeometry(0.31, 16, 12), white, 0, 1.0, 0),
+    part(new THREE.SphereGeometry(0.22, 14, 10), white, 0, 1.42, 0),
+    part(new THREE.SphereGeometry(0.03, 6, 4), coal, -0.08, 1.48, -0.19),
+    part(new THREE.SphereGeometry(0.03, 6, 4), coal, 0.08, 1.48, -0.19),
+    part(new THREE.ConeGeometry(0.035, 0.2, 8), carrot, 0, 1.42, -0.3, -Math.PI / 2),
+    part(new THREE.SphereGeometry(0.035, 6, 4), coal, 0, 1.08, -0.3),
+    part(new THREE.SphereGeometry(0.035, 6, 4), coal, 0, 0.94, -0.3),
+    part(new THREE.CylinderGeometry(0.2, 0.2, 0.03, 14), coal, 0, 1.61, 0),
+    part(new THREE.CylinderGeometry(0.13, 0.13, 0.2, 14), coal, 0, 1.72, 0),
+    part(new THREE.CylinderGeometry(0.135, 0.135, 0.04, 14), 0xc0202a, 0, 1.64, 0),
+  ]));
+  const m = new THREE.Mesh(geo, keep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 })));
+  // face the middle of the map
+  m.rotation.y = Math.atan2(c.x, c.z);
+  m.position.set(c.x, y0, c.z);
+  return m;
+}
+
+/** A big tree: stacked cones, a trunk, a star, and bulbs that twinkle. */
+function xmasTree(b: MapBox, keep: Keep, anim: Anim): THREE.Object3D {
+  const c = centre(b);
+  const g = new THREE.Group();
+  g.position.set(c.x, b.min[1], c.z);
+  const h = b.max[1] - b.min[1];
+  const parts = [part(new THREE.CylinderGeometry(0.2, 0.25, 0.8, 10), 0x5a3a1e, 0, 0.4, 0)];
+  const tiers = 4;
+  for (let i = 0; i < tiers; i++) {
+    const r = 1.5 - i * 0.3, th = (h - 1) / tiers * 1.5;
+    parts.push(part(new THREE.ConeGeometry(r, th, 14), 0x1f6a3a - i * 0x000400, 0, 0.8 + i * (h - 1.6) / tiers + th / 2, 0));
+  }
+  g.add(new THREE.Mesh(keep(mergeGeometries(parts)), keep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }))));
+  const star = new THREE.Mesh(keep(new THREE.OctahedronGeometry(0.28, 0)), keep(new THREE.MeshBasicMaterial({ color: 0xffe14a })));
+  star.position.y = h + 0.1;
+  g.add(star);
+  const n = 36;
+  const bulbs = new THREE.InstancedMesh(keep(new THREE.SphereGeometry(0.07, 6, 4)), keep(new THREE.MeshBasicMaterial()), n);
+  const m4 = new THREE.Matrix4();
+  const palette = [0xff3030, 0x30ff60, 0x3080ff, 0xffd030, 0xff40d0].map(x => new THREE.Color(x));
+  for (let i = 0; i < n; i++) {
+    const k = i / n, y = 1 + k * (h - 1.6), r = (1.45 - k * 1.2) * 0.85, a = i * 2.4;
+    m4.makeTranslation(Math.cos(a) * r, y, Math.sin(a) * r);
+    bulbs.setMatrixAt(i, m4);
+    bulbs.setColorAt(i, palette[i % palette.length]);
+  }
+  g.add(bulbs);
+  anim.push((dt, t) => { star.rotation.y += dt * 0.8; const s = 1 + Math.sin(t * 3) * 0.12; star.scale.setScalar(s); });
+  return g;
+}
+
+/** String lights: a bulb every 30 cm along each thin box, cycling colours, twinkling. */
+function stringLights(list: MapBox[], keep: Keep, anim: Anim): THREE.Object3D {
+  const spots: Array<[number, number, number]> = [];
+  for (const b of list) {
+    const dx = b.max[0] - b.min[0], dz = b.max[2] - b.min[2];
+    const along = dx >= dz ? 0 : 2, len = Math.max(dx, dz);
+    const n = Math.max(2, Math.round(len / 0.3));
+    for (let i = 0; i < n; i++) {
+      const k = (i + 0.5) / n;
+      const p: [number, number, number] = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2 - 0.04, (b.min[2] + b.max[2]) / 2];
+      p[along] = b.min[along] + k * len;
+      spots.push(p);
+    }
+  }
+  const mesh = new THREE.InstancedMesh(keep(new THREE.SphereGeometry(0.045, 6, 4)), keep(new THREE.MeshBasicMaterial()), spots.length);
+  const m4 = new THREE.Matrix4();
+  const palette = [0xff3030, 0x30ff60, 0x3080ff, 0xffd030, 0xff40d0].map(x => new THREE.Color(x));
+  spots.forEach((p, i) => { m4.makeTranslation(p[0], p[1], p[2]); mesh.setMatrixAt(i, m4); mesh.setColorAt(i, palette[i % palette.length]); });
+  // twinkle: shift the colours along the string a few times a second
+  let acc = 0, shift = 0;
+  const tmp = new THREE.Color();
+  anim.push(dt => {
+    acc += dt;
+    if (acc < 0.6) return;
+    acc = 0; shift++;
+    for (let i = 0; i < spots.length; i++) mesh.setColorAt(i, tmp.copy(palette[(i + shift) % palette.length]));
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  });
+  return mesh;
+}
+
+const SNOW_FLAKES = 1500;
+/** Falling snow over the whole map, wrapped in a box around the centre. */
+function snow(map: MapData, keep: Keep, anim: Anim): THREE.Points {
+  const H = map.half, top = 14;
+  const pos = new Float32Array(SNOW_FLAKES * 3);
+  const drift = new Float32Array(SNOW_FLAKES);
+  for (let i = 0; i < SNOW_FLAKES; i++) {
+    pos[i * 3] = (Math.random() * 2 - 1) * H; pos[i * 3 + 1] = Math.random() * top; pos[i * 3 + 2] = (Math.random() * 2 - 1) * H;
+    drift[i] = Math.random() * Math.PI * 2;
+  }
+  const geo = keep(new THREE.BufferGeometry());
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+  // round flakes (a bare PointsMaterial draws squares, and close ones are huge)
+  const c = document.createElement('canvas'); c.width = c.height = 32;
+  const g2 = c.getContext('2d')!;
+  const grad = g2.createRadialGradient(16, 16, 0, 16, 16, 16);
+  grad.addColorStop(0, 'rgba(255,255,255,1)'); grad.addColorStop(0.5, 'rgba(255,255,255,0.6)'); grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g2.fillStyle = grad; g2.fillRect(0, 0, 32, 32);
+  const tex = keep(new THREE.CanvasTexture(c));
+  const pts = new THREE.Points(geo, keep(new THREE.PointsMaterial({ color: 0xdfe8ff, map: tex, size: 0.06, transparent: true, opacity: 0.8, depthWrite: false })));
+  pts.frustumCulled = false;
+  anim.push((dt, t) => {
+    const n = geo.drawRange.count === Infinity ? SNOW_FLAKES : Math.min(SNOW_FLAKES, geo.drawRange.count);
+    for (let i = 0; i < n; i++) {
+      const k = i * 3;
+      pos[k + 1] -= dt * (0.9 + (i % 7) * 0.08);
+      pos[k] += Math.sin(t * 0.7 + drift[i]) * dt * 0.3;
+      if (pos[k + 1] < 0) { pos[k + 1] += top; pos[k] = (Math.random() * 2 - 1) * H; pos[k + 2] = (Math.random() * 2 - 1) * H; }
+    }
+    (geo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+  });
+  return pts;
+}
 
 // ---------------------------------------------------------------------------
 // props

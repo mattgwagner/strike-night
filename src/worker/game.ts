@@ -2,8 +2,9 @@
 // runs inside the Durable Object and inside vitest unchanged.
 import { CHARACTERS, DEFAULT_PRIMARY, ELIM, MATCH, MAX_NAME, MAX_PLAYERS, PLAYER, PRIMARY_WEAPONS, WEAPONS, type WeaponId } from '../shared/constants';
 import { MAPS, type MapData } from '../shared/map';
+import { PICKUP, POWER, inReach, isPower, pickupWeapon } from '../shared/pickups';
 import { bulletBoxes, dist, hasLos } from '../shared/physics';
-import { GAME_MODES, RECONNECT_GRACE_MS, isTeamMode, type ClientMsg, type GameMode, type HitReport, type MatchInfo, type PlayerSnapshot, type ServerMsg, type Team, type Vec3 } from '../shared/protocol';
+import { GAME_MODES, RECONNECT_GRACE_MS, isTeamMode, type ClientMsg, type GameMode, type HitReport, type BuffState, type ItemState, type MatchInfo, type PlayerSnapshot, type ServerMsg, type Team, type Vec3 } from '../shared/protocol';
 import { BOT_NAMES, BotBrain, type BotDifficulty, type NavGrid } from './bots';
 import { smokeBlocks, type SmokeVolume } from '../shared/projectiles';
 import { Projectiles } from './projectiles';
@@ -18,6 +19,12 @@ export interface ServerPlayer extends PlayerSnapshot {
   token: string;
   /** ms when the socket dropped, 0 while connected. */
   gone: number;
+  /** Weapons picked up this life (dual sidearms, the launcher). Lost when marked. */
+  found: WeaponId[];
+  /** Power-up end times (server ms); 0 = none. */
+  buffs: { speed: number; double: number; shield: number };
+  /** Splat Launcher balls left this life (the server counts them; a client can't fire past them). */
+  balls: number;
 }
 
 export type Outbox = Array<{ to: 'all' | number; msg: ServerMsg }>;
@@ -33,17 +40,65 @@ export class Game {
   /** Active smoke spheres; they block line of sight for shots and bots. */
   smokes: SmokeVolume[] = [];
   nades: Projectiles;
+  /** Per pickup spot (index into map.pickups): server ms when it is back; 0 = it is there now. */
+  items: number[] = [];
 
   constructor(mapId = 'arcade', now = Date.now(), mode: GameMode = 'ffa') {
     this.map = MAPS[mapId] ?? MAPS.arcade;
     this.solids = bulletBoxes(this.map.boxes);
     this.nades = new Projectiles(this.map);
+    this.resetItems();
     this.match = { mode, phase: 'warmup', endsAt: now + MATCH.warmupMs, teamScore: [0, 0] };
   }
 
   snapshot(p: ServerPlayer): PlayerSnapshot {
-    const { lastShot: _a, diedAt: _b, lastInput: _c, rejects: _d, token: _e, gone: _f, ...rest } = p;
+    const { lastShot: _a, diedAt: _b, lastInput: _c, rejects: _d, token: _e, gone: _f, found: _g, buffs: _h, balls: _i, ...rest } = p;
     return rest;
+  }
+
+  // ----- pickups -----------------------------------------------------------
+
+  resetItems() { this.items = (this.map.pickups ?? []).map(() => 0); }
+
+  /** Spots that are taken right now, for a joiner or a map change. */
+  itemStates(now: number): ItemState[] {
+    const out: ItemState[] = [];
+    this.items.forEach((upAt, i) => { if (upAt > now) out.push([i, upAt]); });
+    return out;
+  }
+
+  /** A player stepped on a pickup. The client only asks for what it wants; the server checks it is there and in reach. */
+  grab(p: ServerPlayer, spot: number, now: number): Outbox {
+    const s = this.map.pickups?.[spot];
+    if (!s || p.hp <= 0 || this.match.phase === 'over') return [];
+    if ((this.items[spot] ?? 0) > now) return [];
+    if (!inReach(p.p, s, PICKUP.reach + PICKUP.slack)) return [];
+    const upAt = now + PICKUP.respawnMs[s.kind];
+    this.items[spot] = upAt;
+    const w = pickupWeapon(s.kind);
+    if (w && !p.found.includes(w)) p.found.push(w);
+    if (w === 'launcher') p.balls = WEAPONS.launcher.mag + WEAPONS.launcher.reserve;
+    if (isPower(s.kind)) p.buffs[s.kind] = now + POWER[s.kind].ms;
+    return [{ to: 'all', msg: { t: 'grab', spot, id: p.id, kind: s.kind, upAt } }];
+  }
+
+  /** Holds a weapon it may fire: loadout weapons always, found ones only after a pickup this life. */
+  private owns(p: ServerPlayer, w: WeaponId): boolean { return !WEAPONS[w].found || p.found.includes(w); }
+
+  /** Switch the room to another map: fresh pickups, grenades and smoke, back to warmup, everyone respawned there. */
+  setMap(id: string, now: number): Outbox {
+    const map = MAPS[id];
+    if (!map || map.id === this.map.id) return [];
+    this.map = map;
+    this.solids = bulletBoxes(map.boxes);
+    this.nades = new Projectiles(map, this.nades.nextId);
+    this.smokes.length = 0;
+    this.bots.reset();
+    this.resetItems();
+    const out: Outbox = [{ to: 'all', msg: { t: 'map', map: map.id, items: [] } }, ...this.startWarmup(now)];
+    for (const p of this.players.values()) out.push(...this.respawn(p));
+    out.push(this.scoreMsg());
+    return out;
   }
 
   /** Humans in the room. Bots do not keep a match alive. */
@@ -76,6 +131,7 @@ export class Game {
       kills: 0, deaths: 0, ping: 0, bot,
       lastShot: 0, diedAt: sitOut ? now : 0, lastInput: now, rejects: 0,
       token: bot ? '' : this.makeToken(), gone: 0,
+      found: [], buffs: { speed: 0, double: 0, shield: 0 }, balls: 0,
     };
     this.players.set(id, player);
     const out: Outbox = [
@@ -88,7 +144,17 @@ export class Game {
   }
 
   private welcome(p: ServerPlayer, now: number): { to: number; msg: ServerMsg } {
-    return { to: p.id, msg: { t: 'welcome', id: p.id, now, map: this.map.id, players: [...this.players.values()].map(q => this.snapshot(q)), match: this.match, token: p.token } };
+    return { to: p.id, msg: { t: 'welcome', id: p.id, now, map: this.map.id, players: [...this.players.values()].map(q => this.snapshot(q)), match: this.match, token: p.token, items: this.itemStates(now), found: [...p.found], buffs: this.buffStates(now) } };
+  }
+
+  /** Power-ups still running, for everyone (shield bubbles) and for a reconnect's own HUD. */
+  private buffStates(now: number): BuffState[] {
+    const out: BuffState[] = [];
+    for (const q of this.players.values()) {
+      const b = q.buffs;
+      if (q.hp > 0 && Math.max(b.speed, b.double, b.shield) > now) out.push([q.id, b.speed, b.double, b.shield]);
+    }
+    return out;
   }
 
   private makeToken(): string {
@@ -204,7 +270,7 @@ export class Game {
         // After a run of rejects (lag spike, fall off a ledge) resync rather than strand the client.
         if (dist(p.p, msg.p) <= maxMove || ++p.rejects > 8) { p.p = [msg.p[0], msg.p[1], msg.p[2]]; p.rejects = 0; }
         p.yaw = msg.yaw; p.pitch = msg.pitch; p.crouch = !!msg.crouch; p.moving = !!msg.moving; p.ground = !!msg.ground;
-        if (WEAPONS[msg.w]) p.w = msg.w;
+        if (WEAPONS[msg.w] && this.owns(p, msg.w)) p.w = msg.w;
         p.lastInput = now;
         return [];
       }
@@ -224,6 +290,7 @@ export class Game {
       }
       case 'admin': return this.admin(msg, now);
       case 'throw': return this.canAttack() ? this.nades.throw(this, id, msg, now) : [];
+      case 'grab': return this.grab(p, Number(msg.spot), now);
       case 'reload': return [];
       case 'join': return [];
     }
@@ -242,23 +309,31 @@ export class Game {
     }
     if (msg.cmd === 'restart') return this.startWarmup(now);
     if (msg.cmd === 'bots') return this.setBots(Number(msg.arg), now);
+    if (msg.cmd === 'map' && typeof msg.arg === 'string') return this.setMap(msg.arg, now);
     if (msg.cmd === 'botdiff' && (msg.arg === 'easy' || msg.arg === 'normal' || msg.arg === 'hard')) { this.setBotDifficulty(msg.arg); return []; }
     return [];
   }
 
   shoot(p: ServerPlayer, msg: Extract<ClientMsg, { t: 'shoot' }>, now: number): Outbox {
     const w = WEAPONS[msg.w];
-    if (!w || p.hp <= 0 || !this.canAttack()) return [];
+    if (!w || p.hp <= 0 || !this.canAttack() || !this.owns(p, w.id)) return [];
     if (now - p.lastShot < w.fireMs * 0.75) return [];
     p.lastShot = now;
     p.w = w.id;
     const eye: Vec3 = [p.p[0], p.p[1] + PLAYER.eyeHeight, p.p[2]];
     if (dist(eye, msg.o) > 4) return [];
+    // the launcher's ball is simulated here; the shot message is just the puff at the muzzle
+    if (w.proj) {
+      // the ball starts where the client says, so that point must be in view of the eye (no firing through a wall)
+      if (p.balls <= 0 || !hasLos(eye, msg.o, this.solids)) return [];
+      p.balls--;
+    }
+    if (w.proj) return [{ to: 'all', msg: { t: 'shot', id: p.id, w: w.id, o: msg.o, d: msg.d } }, ...this.nades.launch(p.id, msg.o, msg.d, now)];
     const out: Outbox = [{ to: 'all', msg: { t: 'shot', id: p.id, w: w.id, o: msg.o, d: msg.d, hit: msg.hits[0]?.point } }];
     const hits = (msg.hits ?? []).slice(0, w.pellets);
     const damaged = new Map<number, { dmg: number; head: boolean }>();
     for (const h of hits) {
-      const dmg = this.validateHit(p, w, msg.o, h);
+      const dmg = this.validateHit(p, w, msg.o, h, now);
       if (!dmg) continue;
       const cur = damaged.get(h.id) ?? { dmg: 0, head: false };
       cur.dmg += dmg; cur.head ||= h.part === 'head';
@@ -268,7 +343,7 @@ export class Game {
     return out;
   }
 
-  private validateHit(shooter: ServerPlayer, w: (typeof WEAPONS)[WeaponId], origin: Vec3, h: HitReport): number {
+  private validateHit(shooter: ServerPlayer, w: (typeof WEAPONS)[WeaponId], origin: Vec3, h: HitReport, now: number): number {
     const t = this.players.get(h.id);
     if (!t || t.id === shooter.id || t.hp <= 0) return 0;
     if (isTeamMode(this.match.mode) && t.team === shooter.team) return 0;
@@ -280,7 +355,8 @@ export class Game {
     if (w.id !== 'tag' && !hasLos(origin, h.point, this.solids)) return 0;
     if (w.id !== 'tag' && this.smokeBlocks(origin, h.point)) return 0;
     const dmg = Math.round(w.damage * (h.part === 'head' ? w.headshot : 1));
-    return dmg;
+    // Double Splat: every marker ball counts twice while it lasts (not the launcher or grenades: already big)
+    return shooter.buffs.double > now ? dmg * POWER.double.mul : dmg;
   }
 
   /** A player is marked out. `kills`/`deaths` are marks/marked on the scoreboard. */
@@ -305,6 +381,7 @@ export class Game {
     const s = this.pickSpawn(p.team, p.id);
     p.p = [...s.p] as Vec3; p.yaw = s.yaw; p.pitch = 0; p.hp = PLAYER.maxHp; p.crouch = false;
     if (WEAPONS[p.w].slot !== 1) p.w = DEFAULT_PRIMARY;
+    p.found = []; p.buffs = { speed: 0, double: 0, shield: 0 }; p.balls = 0;
     this.nades.refill(p.id);
     return [{ to: 'all', msg: { t: 'spawn', id: p.id, p: p.p, yaw: p.yaw, hp: p.hp, w: p.w } }];
   }
@@ -344,14 +421,16 @@ export class Game {
 
   startLive(now: number): Outbox {
     this.match.phase = 'live';
+    this.resetItems();
+    const fresh: Outbox = [{ to: 'all', msg: { t: 'items', items: [] } }];
     this.match.endsAt = now + MATCH.durationMs;
     this.match.teamScore = [0, 0];
     delete this.match.round;
     // rebalance teams at the start of every match
     if (isTeamMode(this.match.mode)) this.assignTeams();
     for (const p of this.players.values()) { p.kills = 0; p.deaths = 0; }
-    if (this.match.mode === 'elim') return [...this.startRound(1, now), this.scoreMsg()];
-    const out: Outbox = [];
+    if (this.match.mode === 'elim') return [...fresh, ...this.startRound(1, now), this.scoreMsg()];
+    const out: Outbox = [...fresh];
     for (const p of this.players.values()) out.push(...this.respawn(p));
     out.push({ to: 'all', msg: { t: 'match', match: this.match } }, this.scoreMsg());
     return out;
@@ -386,7 +465,8 @@ export class Game {
     this.match.endsAt = now + ELIM.freezeMs;
     this.nades.flying = [];
     this.smokes.length = 0;
-    const out: Outbox = [];
+    this.resetItems();
+    const out: Outbox = [{ to: 'all', msg: { t: 'items', items: [] } }];
     for (const p of this.players.values()) out.push(...this.respawn(p));
     out.push({ to: 'all', msg: { t: 'match', match: this.match } });
     return out;
@@ -446,6 +526,11 @@ export class Game {
   applyDamage(fromId: number, toId: number, dmg: number, head: boolean, now: number, w?: WeaponId, nade?: 'paint'): Outbox {
     const p = this.players.get(fromId), t = this.players.get(toId);
     if (!p || !t || t.hp <= 0 || !this.canAttack()) return [];
+    // a shield soaks the whole hit, then it is gone
+    if (t.buffs.shield > now) {
+      t.buffs.shield = 0;
+      return [{ to: 'all', msg: { t: 'hit', from: p.id, to: t.id, dmg: 0, part: head ? 'head' : 'body', hp: t.hp, shield: true } }];
+    }
     t.hp = Math.max(0, t.hp - dmg);
     const out: Outbox = [{ to: 'all', msg: { t: 'hit', from: p.id, to: t.id, dmg, part: head ? 'head' : 'body', hp: t.hp } }];
     if (t.hp === 0) out.push(...this.kill(p, t, w ?? p.w, head, now, nade));

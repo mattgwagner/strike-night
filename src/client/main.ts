@@ -3,6 +3,7 @@ import { Game } from './game';
 import { showJoin } from './ui/join';
 import { el } from './ui/hud';
 import { PRIMARY_WEAPONS, type WeaponId } from '../shared/constants';
+import { MAPS } from '../shared/map';
 import { AUTO_LOW_FPS, AUTO_PROBE_FRAMES, isQuality, lowEndDevice, type Quality } from './quality';
 
 declare global { const __BUILD__: string; interface Window { strike?: Game } }
@@ -108,6 +109,7 @@ function mountPause(game: Game) {
         <label class="check"><input class="ambient" type="checkbox" ${game.sfx.ambient ? 'checked' : ''} /> Ambient hum</label>
         <div class="bots"><span>Bots</span><button type="button" class="alt bots-dec" aria-label="Fewer bots">−</button><b class="bots-n">0</b><button type="button" class="alt bots-inc" aria-label="More bots">+</button><select class="bots-diff" aria-label="Bot difficulty"><option value="easy">Easy</option><option value="normal">Normal</option><option value="hard">Hard</option></select></div>
         <label class="gfx">Graphics <select aria-label="Graphics quality"><option value="high">High</option><option value="low">Low</option></select></label>
+        <label class="map">Map <select aria-label="Map">${Object.values(MAPS).map(m => `<option value="${m.id}">${m.name}</option>`).join('')}</select></label>
         <label class="mode">Mode <select><option value="ffa">Free-for-all</option><option value="tdm">Team paintball</option><option value="elim">Elimination (rounds)</option></select></label>
         <button type="button" class="alt restart">RESTART MATCH</button>
       </div>
@@ -117,6 +119,8 @@ function mountPause(game: Game) {
         <li><kbd>Click</kbd> Shoot</li>
         <li><kbd>R</kbd> Reload</li>
         <li><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> Marker · sidearm · tag</li>
+        <li><kbd>4</kbd> Splat Launcher (find it on the map)</li>
+        <li>Walk over paint pods, weapons and power-ups to grab them</li>
         <li><kbd>Q</kbd> Swap marker</li>
         <li><kbd>G</kbd> Paint grenade · <kbd>F</kbd> Smoke</li>
         <li><kbd>Space</kbd> Jump</li>
@@ -139,6 +143,7 @@ function mountPause(game: Game) {
   const volN = pause.querySelector('.vol-n') as HTMLElement;
   const botsN = pause.querySelector('.bots-n') as HTMLElement;
   const sel = pause.querySelector('.mode select') as HTMLSelectElement;
+  const mapSel = pause.querySelector('.map select') as HTMLSelectElement;
   const ambient = pause.querySelector('.ambient') as HTMLInputElement;
   // read the bot count back from the room: the server is the truth, not what this menu last asked for
   const countBots = () => [...game.remotes.values()].filter(r => r.bot).length;
@@ -155,6 +160,7 @@ function mountPause(game: Game) {
   pause.querySelector('.leave')!.addEventListener('click', () => location.reload());
   pause.querySelector('.restart')!.addEventListener('click', () => { game.net.send({ t: 'admin', cmd: 'restart' }); game.resume(); });
   sel.addEventListener('change', () => { game.net.send({ t: 'admin', cmd: 'mode', arg: sel.value }); });
+  mapSel.addEventListener('change', () => { game.net.send({ t: 'admin', cmd: 'map', arg: mapSel.value }); });
   const setBots = (n: number) => {
     bots = clamp(n, 0, 6);
     botsN.textContent = String(bots);
@@ -195,6 +201,7 @@ function mountPause(game: Game) {
     pause.classList.toggle('show', p);
     game.hud.root.classList.toggle('away', p);
     sel.value = game.match.mode;
+    mapSel.value = game.map.id;
     gfx.value = game.quality;
     paintBots();
     fovInput.value = String(Math.round(game.baseFov));

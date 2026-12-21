@@ -1,6 +1,7 @@
 // Local first-person controller over the shared box physics.
 import { PLAYER, WEAPONS, type WeaponId } from '../../shared/constants';
 import type { MapBox } from '../../shared/map';
+import { padAt, type JumpPad } from '../../shared/pickups';
 import { canStand, eyeHeight, stepBody, type Body } from '../../shared/physics';
 import type { Vec3 } from '../../shared/protocol';
 import { DEFAULT_BINDINGS, type Input } from './input';
@@ -28,8 +29,16 @@ export class LocalPlayer {
   footstep = 0;
   private jumpBuffer = 0;   // a press just before landing still jumps
   private jumpHeld = false;
+  /** Speed Boots: movement multiplier while the power-up lasts. */
+  speedMul = 1;
+  /** Set on the step a jump pad launched you (consumer clears it). */
+  launched = false;
+  private pads: JumpPad[] = [];
 
   constructor(private input: Input, private solids: MapBox[]) {}
+
+  /** New map: collide with its boxes, launch from its pads. */
+  setMap(solids: MapBox[], pads: JumpPad[] = []) { this.solids = solids; this.pads = pads; }
 
   spawn(p: Vec3, yaw: number) {
     this.body.p = [...p] as Vec3; this.body.v = [0, 0, 0]; this.body.ground = true; this.body.crouch = false;
@@ -70,7 +79,7 @@ export class LocalPlayer {
     fx /= len; fz /= len;
     const base = this.body.crouch ? PLAYER.crouchSpeed : PLAYER.walkSpeed;
     const walk = allowMove && inp.down(b.walk) ? 0.5 : 1;
-    const speed = base * WEAPONS[this.weapon].speedMul * walk;
+    const speed = base * WEAPONS[this.weapon].speedMul * walk * this.speedMul;
     // forward = (-sin yaw, -cos yaw); right = (cos yaw, -sin yaw)
     const wx = (-Math.sin(this.yaw) * fz + Math.cos(this.yaw) * fx) * speed;
     const wz = (-Math.cos(this.yaw) * fz - Math.sin(this.yaw) * fx) * speed;
@@ -94,6 +103,13 @@ export class LocalPlayer {
     const wasGround = this.body.ground, fallV = v[1];
     const px = this.body.p[0], pz = this.body.p[2];
     const doJump = this.jumpBuffer > 0 && this.body.ground && this.alive;
+    // a jump pad under your feet: the pad's velocity replaces yours (steer a little in the air)
+    const pad = this.alive && this.body.ground ? padAt(this.pads, this.body.p) : null;
+    if (pad) {
+      vx = pad.v[0]; vz = pad.v[2];
+      this.body.v[1] = pad.v[1]; this.body.ground = false;
+      this.launched = true;
+    }
     stepBody(this.body, [vx, vz], dt, this.solids, doJump);
     this.jumpBuffer = doJump ? 0 : Math.max(0, this.jumpBuffer - dt);
     if (!wasGround && this.body.ground && fallV < -3) this.landImpact = Math.max(this.landImpact, Math.min(1, (-fallV - 3) / 11));

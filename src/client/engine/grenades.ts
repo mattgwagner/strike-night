@@ -8,10 +8,10 @@ import { CHARACTERS } from '../../shared/constants';
 import type { MapBox } from '../../shared/map';
 import { bulletBoxes, forward, rayBox, solidBoxes } from '../../shared/physics';
 import {
-  GRENADE, GRENADES_PER_LIFE, PAINT, SMOKE, simulateArc, type GrenadeKind,
+  GRENADE, GRENADES_PER_LIFE, PAINT, SMOKE, SPLAT, simulateArc, type GrenadeKind, type ProjKind,
 } from '../../shared/projectiles';
 import type { ServerMsg, Vec3 } from '../../shared/protocol';
-import { MAPS } from '../../shared/map';
+import type { MapData } from '../../shared/map';
 import { SmokeField } from '../world/smoke';
 import type { Game } from '../game';
 
@@ -22,7 +22,7 @@ const MAX_SPLATS = 64, SPLAT_LIFE = 25, SPLAT_FADE = 4;
 const PREVIEW_PTS = 160;
 
 interface Sample { t: number; p: Vec3; v: Vec3 }
-interface InFlight { id: number; kind: GrenadeKind; owner: number; mesh: THREE.Mesh; buf: Sample[] }
+interface InFlight { id: number; kind: ProjKind; owner: number; mesh: THREE.Mesh; buf: Sample[] }
 
 let splatTex: THREE.Texture | null = null;
 function splatTexture(): THREE.Texture {
@@ -64,10 +64,7 @@ export class Grenades {
   private shown = '';
 
   constructor(private game: Game, mySkin: string) {
-    const map = MAPS.arcade; // same map Game builds
-    this.solids = solidBoxes(map.boxes);
-    this.bullets = bulletBoxes(map.boxes);
-    this.half = map.half;
+    this.solids = []; this.bullets = []; this.half = 0;
     this.myColor = (CHARACTERS.find(c => c.id === mySkin) ?? CHARACTERS[0]).color;
     this.smoke = new SmokeField(game.scene, game.camera);
 
@@ -100,11 +97,23 @@ export class Grenades {
       this.splats.push({ mesh: m, age: 99 });
     }
 
+    this.setMap(game.map);
     game.net.on(m => this.onMsg(m));
     window.addEventListener('keydown', e => { if (!e.repeat && KEYS[e.code]) this.press(KEYS[e.code]); });
     window.addEventListener('keyup', e => { if (KEYS[e.code] && this.holding?.kind === KEYS[e.code]) this.release(); });
     window.addEventListener('blur', () => this.cancel());
     this.pushHud();
+  }
+
+  /** The room changed maps: arcs and splats use the new boxes; anything in flight or splatted is gone. */
+  setMap(map: MapData) {
+    this.solids = solidBoxes(map.boxes);
+    this.bullets = bulletBoxes(map.boxes);
+    this.half = map.half;
+    for (const id of [...this.flying.keys()]) this.drop(id);
+    for (const sp of this.splats) sp.mesh.visible = false;
+    this.smoke.clear();
+    this.cancel();
   }
 
   private canAct() { const g = this.game; return g.input.locked && !g.hud.chatOpen && g.me.alive && g.myId >= 0 && !g.frozen; }
@@ -148,7 +157,7 @@ export class Grenades {
     this.game.hud.setGrenades(this.left.paint, this.left.smoke);
   }
 
-  private colorOf(owner: number, kind: GrenadeKind): THREE.ColorRepresentation {
+  private colorOf(owner: number, kind: ProjKind): THREE.ColorRepresentation {
     if (kind === 'smoke') return SMOKE_GREY;
     if (owner === this.game.myId) return this.myColor;
     return this.game.remotes.get(owner)?.color ?? '#ff3bd5';
@@ -164,9 +173,10 @@ export class Grenades {
           const mesh = new THREE.Mesh(this.ballGeo, new THREE.MeshStandardMaterial({ color: this.colorOf(m.owner, m.kind), roughness: 0.4, emissive: new THREE.Color(this.colorOf(m.owner, m.kind)).multiplyScalar(0.35) }));
           mesh.position.set(m.p[0], m.p[1], m.p[2]);
           this.game.scene.add(mesh);
+          if (m.kind === 'splat') mesh.scale.setScalar(1.6);
           f = { id: m.id, kind: m.kind, owner: m.owner, mesh, buf: [] };
           this.flying.set(m.id, f);
-          if (m.owner !== this.game.myId) this.game.sfx.nadeThrow(...this.ear(m.p));
+          if (m.owner !== this.game.myId && m.kind !== 'splat') this.game.sfx.nadeThrow(...this.ear(m.p));
         } else {
           // a bounce: the velocity changed more than one tick of gravity explains
           const last = f.buf[f.buf.length - 1];
@@ -177,7 +187,7 @@ export class Grenades {
         if (f.buf.length > 12) f.buf.shift();
         break;
       }
-      case 'burst': this.drop(m.id); this.burst(m.p, this.colorOf(m.owner, 'paint')); this.game.sfx.paintBurst(...this.ear(m.p)); break;
+      case 'burst': this.drop(m.id); this.burst(m.p, this.colorOf(m.owner, 'paint'), m.kind === 'splat' ? SPLAT.radius : PAINT.radius); this.game.sfx.paintBurst(...this.ear(m.p)); break;
       case 'smoke': {
         this.drop(m.id);
         // born from `until` so a cloud sent to a mid-match joiner shows at its real age, not refilling from zero
@@ -198,10 +208,11 @@ export class Grenades {
   }
 
   /** Paint burst: an expanding sphere in the thrower's colour plus splats on nearby surfaces. */
-  burst(p: Vec3, color: THREE.ColorRepresentation) {
+  burst(p: Vec3, color: THREE.ColorRepresentation, radius: number = PAINT.radius) {
     const b = this.bursts.find(x => x.age > 0.6) ?? this.bursts[0];
     b.age = 0;
     b.mesh.position.set(p[0], p[1] + 0.2, p[2]);
+    b.mesh.userData.r = radius;
     (b.mesh.material as THREE.MeshBasicMaterial).color.set(color);
     b.mesh.visible = true;
     const fx = this.game.fx;
@@ -216,9 +227,9 @@ export class Grenades {
       const r = Math.sqrt(Math.max(0, 1 - y * y));
       const a = i * 2.39996 + Math.random() * 0.4;  // golden angle
       const d: Vec3 = [Math.cos(a) * r, y, Math.sin(a) * r];
-      const hit = this.rayFace(o, d, PAINT.radius);
+      const hit = this.rayFace(o, d, radius);
       if (!hit || Math.random() < 0.25) continue;
-      const near = 1 - hit.t / PAINT.radius;
+      const near = 1 - hit.t / radius;
       this.splat(hit.p, hit.n, 0.7 + near * 1.3 + Math.random() * 0.4, color);
     }
   }
@@ -291,7 +302,8 @@ export class Grenades {
       if (renderT >= buf[buf.length - 1].t) {
         const last = buf[buf.length - 1];
         const ex = Math.min(0.15, (renderT - last.t) / 1000);
-        pos = [last.p[0] + last.v[0] * ex, last.p[1] + last.v[1] * ex - 0.5 * GRENADE.gravity * ex * ex, last.p[2] + last.v[2] * ex];
+        const grav = GRENADE.gravity * (f.kind === 'splat' ? SPLAT.gravityMul : 1);
+        pos = [last.p[0] + last.v[0] * ex, last.p[1] + last.v[1] * ex - 0.5 * grav * ex * ex, last.p[2] + last.v[2] * ex];
       } else {
         for (let i = buf.length - 1; i > 0; i--) {
           if (buf[i - 1].t <= renderT) {
@@ -310,7 +322,7 @@ export class Grenades {
       if (!b.mesh.visible) continue;
       b.age += dt;
       const k = Math.min(1, b.age / 0.45);
-      b.mesh.scale.setScalar(0.3 + (PAINT.radius * 0.75) * (1 - (1 - k) * (1 - k)));
+      b.mesh.scale.setScalar(0.3 + ((b.mesh.userData.r as number ?? PAINT.radius) * 0.75) * (1 - (1 - k) * (1 - k)));
       (b.mesh.material as THREE.MeshBasicMaterial).opacity = 0.75 * (1 - k);
       if (k >= 1) b.mesh.visible = false;
     }

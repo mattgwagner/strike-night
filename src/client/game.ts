@@ -1,7 +1,7 @@
 // Orchestrator: renderer, local player, weapons, remotes, HUD, audio, net.
 import * as THREE from 'three';
 import { CHARACTERS, ELIM, MATCH, PLAYER, WEAPONS, TICK_MS, type WeaponId } from '../shared/constants';
-import { MAPS } from '../shared/map';
+import { MAPS, type MapData } from '../shared/map';
 import { bulletBoxes, rayWorld, solidBoxes } from '../shared/physics';
 import type { MapBox } from '../shared/map';
 import { isTeamMode, type MatchInfo, type PlayerSnapshot, type ServerMsg, type Vec3 } from '../shared/protocol';
@@ -19,6 +19,7 @@ import { buildViewmodel, type Viewmodel } from './world/viewmodel';
 import { Fx } from './world/fx';
 import { buildSkin, type SkinRig } from './world/skins';
 import { Grenades } from './engine/grenades';
+import { Pickups } from './engine/pickups';
 import { pixelRatioFor, type Quality } from './quality';
 
 const INTERP_MS = 100;
@@ -46,6 +47,9 @@ export class Game {
   viewmodel: Viewmodel;
   fx: Fx;
   grenades: Grenades;
+  pickups: Pickups;
+  /** The map the room is on (the server says which in welcome and 'map'). */
+  map: MapData = MAPS.arcade;
   private bullets: MapBox[];
   private skin: string;
   // camera feel
@@ -75,7 +79,7 @@ export class Game {
   quality: Quality;
 
   constructor(root: HTMLElement, choice: JoinChoice, quality: Quality = 'high') {
-    const map = MAPS.arcade;
+    const map = this.map;
     this.quality = quality;
     this.renderer = new THREE.WebGLRenderer({ antialias: quality === 'high', powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(pixelRatioFor(quality));
@@ -95,6 +99,7 @@ export class Game {
     this.fx.warm(this.renderer, this.camera);
     this.input = new Input(this.renderer.domElement);
     this.me = new LocalPlayer(this.input, solidBoxes(map.boxes));
+    this.me.setMap(solidBoxes(map.boxes), map.pads);
     this.weapons = new Weapons(bulletBoxes(map.boxes));
     this.weapons.setPrimary(choice.primary);
     this.weapons.refill();
@@ -107,6 +112,7 @@ export class Game {
     this.net.connect(choice.name, choice.skin);
     this.names.set(-1, choice.name);
     this.grenades = new Grenades(this, choice.skin);
+    this.pickups = new Pickups(this);
     this.setQuality(quality);
     this.input.onKey = (code, down) => this.onKey(code, down);
     this.input.onLockChange = locked => { if (!locked && !this.hud.chatOpen) this.setPaused(true); };
@@ -115,6 +121,23 @@ export class Game {
     this.me.spawn(map.spawns[0].p, map.spawns[0].yaw);
     this.hud.setCenter('Click to play', this.input.hardLockAvailable ? 'pointer lock gives you mouse aim' : '');
     requestAnimationFrame(t => this.frame(t));
+  }
+
+  /** The room is on another map: swap the world and everything that collides or rays against it. */
+  loadMap(id: string) {
+    const map = MAPS[id];
+    if (!map || map === this.map) return;
+    this.map = map;
+    this.world.dispose();
+    this.world = buildWorld(map, this.scene);
+    this.world.setQuality(this.quality);
+    this.bullets = bulletBoxes(map.boxes);
+    this.fx.setBoxes(this.bullets);
+    this.me.setMap(solidBoxes(map.boxes), map.pads);
+    this.weapons.setBoxes(this.bullets);
+    this.grenades.setMap(map);
+    this.pickups.setMap(map);
+    if (this.corpse) this.corpse.group.visible = false;
   }
 
   resume() { this.sfx.init(); this.input.lock(); this.setPaused(false); }
@@ -144,10 +167,13 @@ export class Game {
     if (b.chat.includes(code) && this.input.locked) { this.hud.openChat(); return; }
     if (b.menu.includes(code)) { if (this.input.locked) this.input.unlock(); return; }
     if (!this.me.alive) return;
-    if (code === 'Digit1' || code === 'Digit2' || code === 'Digit3') { if (this.weapons.switchSlot(Number(code[5]) as 1 | 2 | 3)) this.onSwitch(); }
+    if (code === 'Digit1' || code === 'Digit2' || code === 'Digit3' || code === 'Digit4') { if (this.weapons.switchSlot(Number(code[5]) as 1 | 2 | 3 | 4)) this.onSwitch(); }
     if (code === 'KeyQ') { this.weapons.switchSlot(WEAPONS[this.weapons.current].slot === 1 ? 2 : 1); this.onSwitch(); }
     if (b.reload.includes(code) && this.weapons.startReload()) this.sfx.reload();
   }
+
+  /** A pickup put a weapon in your hands. */
+  onWeaponChange() { this.me.weapon = this.weapons.current; this.viewmodel.setWeapon(this.weapons.current); }
 
   private onSwitch() { this.me.weapon = this.weapons.current; this.sfx.switchWeapon(); this.viewmodel.setWeapon(this.weapons.current); }
 
@@ -156,6 +182,7 @@ export class Game {
   private onMsg(m: ServerMsg) {
     switch (m.t) {
       case 'welcome': {
+        this.loadMap(m.map);
         this.myId = m.id; this.match = m.match;
         for (const r of this.remotes.values()) r.dispose(this.scene);
         this.remotes.clear();
@@ -190,6 +217,7 @@ export class Game {
         break;
       }
       case 'hit': {
+        if (m.shield) break; // soaked by a shield (pickups.ts shows it)
         if (m.from === this.myId) { this.hud.hit(m.part === 'head'); this.sfx.hitmarker(m.part === 'head'); this.remotes.get(m.to)?.flash(m.part === 'head' ? 1 : 0.7); }
         if (m.to === this.myId) {
           this.hp = m.hp; this.hud.setHp(this.hp); this.hud.hurt(); this.sfx.hurt();
@@ -221,6 +249,12 @@ export class Game {
         if (m.match.phase === 'live' && prev !== 'live') { this.sfx.matchStart(); this.flash('GAME ON!', `first to ${MATCH.killLimit} marks or best in ${Math.round((m.match.endsAt - this.net.serverNow()) / 60000)} min`); }
         if (m.match.phase === 'over') { this.sfx.matchOver(); this.flash(this.winnerText(), 'next round soon'); this.hud.showScoreboard(true, this.scoreRows(), this.match); setTimeout(() => this.hud.showScoreboard(false), 8000); }
         if (m.match.phase === 'warmup' && prev === 'over') this.flash('WARMUP', 'match starts soon');
+        break;
+      }
+      case 'map': {
+        this.loadMap(m.map);
+        this.flash(this.map.name.toUpperCase(), 'new map · warmup');
+        this.hud.chat('·', `Map: ${this.map.name}`);
         break;
       }
       case 'chat': this.hud.chat(m.name, m.text); break;
@@ -349,7 +383,11 @@ export class Game {
     this.sfx.shot(res.w);
     this.viewmodel.kick(recoilDef(res.w).vmKick);
     const paint = new THREE.Color(this.myColor).getHex();
-    if (res.w !== 'tag') {
+    if (WEAPONS[res.w].proj) {
+      // the splat ball comes back from the server as a projectile; just the thump here
+      this.viewmodel.flash();
+      this.fx.light(this.viewmodel.muzzleWorld(), 3);
+    } else if (res.w !== 'tag') {
       this.viewmodel.flash();
       const muzzle = this.viewmodel.muzzleWorld();
       this.fx.light(muzzle, res.w === 'pump' ? 3 : 1.5);
@@ -363,7 +401,7 @@ export class Game {
         // the server drops hits through smoke; do not show a splat that will not count
         if (res.w !== 'tag' && smokeBlocks(res.o, res.ends[i], smokes)) continue;
         if (this.remotes.has(hit.id)) this.fx.puff(res.ends[i], this.myColor, hit.part === 'head');
-      } else if (res.wall[i] && res.w !== 'tag') this.fx.impact(res.ends[i], res.dirs[i], res.w === 'pistol', this.myColor);
+      } else if (res.wall[i] && res.w !== 'tag') this.fx.impact(res.ends[i], res.dirs[i], res.w === 'pistol' || res.w === 'dual', this.myColor);
     }
     if (this.weapons.def.mag > 0 && this.weapons.mag[res.w] === 0 && this.weapons.startReload()) this.sfx.reload();
   }
@@ -374,18 +412,20 @@ export class Game {
     const from = r && r.alive ? r.muzzleWorld(this.tmpV) : new THREE.Vector3(o[0], o[1] - 0.25, o[2]);
     const paint = r?.color ?? '#ff3bd5';
     const hex = new THREE.Color(paint).getHex();
-    this.fx.muzzle(from, w === 'pump' ? 0.6 : 0.4, false);
+    this.fx.muzzle(from, w === 'pump' || w === 'launcher' ? 0.6 : 0.4, false);
+    if (WEAPONS[w].proj) return;
+    const small = w === 'pistol' || w === 'dual';
     if (hit) {
       this.fx.tracer(from, hit, hex);
       if (this.victimAt(hit)) this.fx.puff(hit, paint);
-      else this.fx.impact(hit, d, w === 'pistol', paint);
+      else this.fx.impact(hit, d, small, paint);
       return;
     }
     const range = Math.min(WEAPONS[w].range, 80);
     const t = rayWorld(o, d, this.bullets, range);
     const end: Vec3 = [o[0] + d[0] * (t ?? range), o[1] + d[1] * (t ?? range), o[2] + d[2] * (t ?? range)];
     this.fx.tracer(from, end, hex);
-    if (t !== null) this.fx.impact(end, d, w === 'pistol', paint);
+    if (t !== null) this.fx.impact(end, d, small, paint);
   }
 
   private victimAt(p: Vec3): RemotePlayer | null {
@@ -506,6 +546,7 @@ export class Game {
     }
     // local footsteps + landing
     if (this.me.footstep) { this.footstepSfx(this.me.footstep * 0.7); this.me.footstep = 0; }
+    if (this.me.launched) { this.me.launched = false; this.sfx.boing(); }
     if (this.me.landImpact) { this.camDipV -= this.me.landImpact * 1.4; this.viewmodel.land(this.me.landImpact); this.me.landImpact = 0; }
     // network send
     if (now - this.lastSend >= TICK_MS && this.me.alive && this.myId >= 0) {
@@ -526,6 +567,7 @@ export class Game {
     const pxPerRad = innerHeight / 2 / Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
     this.fx.update(dt, pxPerRad);
     this.grenades.update(dt);
+    this.pickups.update(dt, t / 1000);
     this.viewmodel.update(dt, this.me.moving ? this.me.speedFrac : 0, this.me.bobPhase, this.weapons.reloading, this.weapons.scoped, this.me.alive);
     this.world.tick(dt, t / 1000);
     // hud

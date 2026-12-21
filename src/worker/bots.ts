@@ -200,6 +200,9 @@ export class BotBrain {
 
   forget(id: number) { this.minds.delete(id); }
 
+  /** New map: drop every bot's path and target (the grid rebuilds on next use). */
+  reset() { this.minds.clear(); }
+
   tick(game: Game, now: number): ReturnType<Game['shoot']> {
     const grid = this.nav(game.map);
     const out: ReturnType<Game['shoot']> = [];

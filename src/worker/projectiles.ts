@@ -1,11 +1,11 @@
 // Server-side grenades: who carries what, projectiles in flight, and how they
 // resolve. Game owns one of these and calls it from handle/tick/respawn.
-import { PLAYER } from '../shared/constants';
+import { PLAYER, type WeaponId } from '../shared/constants';
 import type { MapData } from '../shared/map';
 import { bulletBoxes, dist, hasLos, solidBoxes } from '../shared/physics';
 import {
-  GRENADE, GRENADE_KINDS, GRENADES_PER_LIFE, PAINT, SMOKE, stepProjectile,
-  throwVelocity, type GrenadeKind, type ProjState, type SmokeVolume,
+  GRENADE, GRENADE_KINDS, GRENADES_PER_LIFE, PAINT, SMOKE, SPLAT, segmentHitsBox, splatVelocity, stepProjectile,
+  throwVelocity, type GrenadeKind, type ProjKind, type ProjState, type SmokeVolume,
 } from '../shared/projectiles';
 import { isTeamMode, type ClientMsg, type ServerMsg, type Vec3 } from '../shared/protocol';
 
@@ -17,20 +17,22 @@ export interface NadeHost {
   match: { mode: string; phase: string };
   smokes: SmokeVolume[];
   /** The same damage path a validated shot uses (hp, hit, mark-out, score); `nade` tags the mark for the feed. */
-  applyDamage(fromId: number, toId: number, dmg: number, head: boolean, now: number, w?: undefined, nade?: 'paint'): Out;
+  applyDamage(fromId: number, toId: number, dmg: number, head: boolean, now: number, w?: WeaponId, nade?: 'paint'): Out;
 }
 
-export interface Projectile extends ProjState { id: number; kind: GrenadeKind; owner: number; bornAt: number }
+export interface Projectile extends ProjState { id: number; kind: ProjKind; owner: number; bornAt: number }
 
 export class Projectiles {
   flying: Projectile[] = [];
   private carry = new Map<number, Record<GrenadeKind, number>>();
-  private nextId = 1;
+  /** Room-wide: a map switch carries it over so ids never repeat (clients key smoke and projectiles by id). */
+  nextId = 1;
   private solids;
   private blockers;
   private half: number;
 
-  constructor(map: MapData) {
+  constructor(map: MapData, firstId = 1) {
+    this.nextId = firstId;
     this.solids = solidBoxes(map.boxes);
     this.blockers = bulletBoxes(map.boxes);
     this.half = map.half;
@@ -67,6 +69,29 @@ export class Projectiles {
     return [{ to: 'all', msg: this.projMsg(pr, now) }];
   }
 
+  /** A Splat Launcher shot: the ball leaves the muzzle at `o` along `d`. The caller has checked the shooter. */
+  launch(id: number, o: Vec3, d: Vec3, now: number): Out {
+    const ok = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every(n => typeof n === 'number' && Number.isFinite(n));
+    if (!ok(o) || !ok(d) || Math.hypot(d[0], d[1], d[2]) < 1e-6) return [];
+    const pr: Projectile = { id: this.nextId++, kind: 'splat', owner: id, bornAt: now, p: [o[0], o[1], o[2]], v: splatVelocity(d), bounces: 0, landed: false };
+    this.flying.push(pr);
+    return [{ to: 'all', msg: this.projMsg(pr, now) }];
+  }
+
+  /** The first living player (not the owner, not a teammate) the ball passed through this tick. */
+  private touched(host: NadeHost, pr: Projectile, from: Vec3): number | null {
+    const owner = host.players.get(pr.owner);
+    let best: number | null = null, bestT = Infinity;
+    for (const t of host.players.values()) {
+      if (t.hp <= 0 || t.id === pr.owner) continue;
+      if (isTeamMode(host.match.mode) && owner && t.team === owner.team) continue;
+      const h = t.crouch ? PLAYER.crouchHeight : PLAYER.height;
+      const k = segmentHitsBox(from, pr.p, [t.p[0] - PLAYER.radius, t.p[1], t.p[2] - PLAYER.radius], [t.p[0] + PLAYER.radius, t.p[1] + h, t.p[2] + PLAYER.radius], GRENADE.radius);
+      if (k !== null && k < bestT) { bestT = k; best = t.id; }
+    }
+    return best;
+  }
+
   private projMsg(pr: Projectile, now: number): ServerMsg {
     return { t: 'proj', id: pr.id, kind: pr.kind, p: [...pr.p] as Vec3, v: [...pr.v] as Vec3, owner: pr.owner, now };
   }
@@ -77,9 +102,14 @@ export class Projectiles {
     if (host.smokes.length) host.smokes.splice(0, host.smokes.length, ...host.smokes.filter(s => s.until > now));
     const still: Projectile[] = [];
     for (const pr of this.flying) {
-      stepProjectile(pr, GRENADE.dt, this.solids, this.half);
+      const from: Vec3 = [pr.p[0], pr.p[1], pr.p[2]];
+      stepProjectile(pr, GRENADE.dt, this.solids, this.half, pr.kind === 'splat' ? SPLAT.gravityMul : 1);
       const age = now - pr.bornAt;
-      if (pr.kind === 'paint' && (age >= PAINT.fuseMs || pr.bounces >= PAINT.bounces || age >= GRENADE.lifeMs)) {
+      if (pr.kind === 'splat') {
+        const direct = this.touched(host, pr, from);
+        if (direct !== null || pr.bounces > 0 || pr.landed || age >= SPLAT.lifeMs) out.push(...this.splat(host, pr, direct, now));
+        else { still.push(pr); out.push({ to: 'all', msg: this.projMsg(pr, now) }); }
+      } else if (pr.kind === 'paint' && (age >= PAINT.fuseMs || pr.bounces >= PAINT.bounces || age >= GRENADE.lifeMs)) {
         out.push(...this.burst(host, pr, now));
       } else if (pr.kind === 'smoke' && (pr.landed || age >= SMOKE.fuseMs)) {
         const s: SmokeVolume = { id: pr.id, p: [pr.p[0], pr.p[1], pr.p[2]], until: now + SMOKE.durationMs };
@@ -94,8 +124,19 @@ export class Projectiles {
     return out;
   }
 
+  /** Splat ball bursts: the player it touched is out, everyone else in the splash takes SPLAT.damage. Never the shooter. */
+  private splat(host: NadeHost, pr: Projectile, direct: number | null, now: number): Out {
+    const at: Vec3 = [pr.p[0], pr.p[1], pr.p[2]];
+    const over = host.match.phase === 'over';
+    const marked = over ? [] : this.marks(host, pr.owner, at, SPLAT.radius).filter(id => id !== pr.owner);
+    if (!over && direct !== null && !marked.includes(direct)) marked.push(direct);
+    const out: Out = [{ to: 'all', msg: { t: 'burst', id: pr.id, kind: 'splat', p: at, owner: pr.owner, marked } }];
+    if (host.players.has(pr.owner)) for (const id of marked) out.push(...host.applyDamage(pr.owner, id, id === direct ? SPLAT.direct : SPLAT.damage, false, now, 'launcher'));
+    return out;
+  }
+
   /** Who a paint burst at `at` marks: within range, line of sight, not a teammate (owner too in team modes). */
-  marks(host: NadeHost, owner: number, at: Vec3): number[] {
+  marks(host: NadeHost, owner: number, at: Vec3, radius: number = PAINT.radius): number[] {
     const thrower = host.players.get(owner);
     const from: Vec3 = [at[0], at[1] + 0.15, at[2]];
     const hit: number[] = [];
@@ -110,7 +151,7 @@ export class Projectiles {
         Math.max(t.p[1], Math.min(t.p[1] + h, from[1])),
         Math.max(t.p[2] - r, Math.min(t.p[2] + r, from[2])),
       ];
-      if (dist(from, near) > PAINT.radius) continue;
+      if (dist(from, near) > radius) continue;
       const targets: Vec3[] = [[t.p[0], t.p[1] + h * 0.5, t.p[2]], [t.p[0], t.p[1] + h - 0.15, t.p[2]], near];
       if (targets.some(q => hasLos(from, q, this.blockers))) hit.push(t.id);
     }

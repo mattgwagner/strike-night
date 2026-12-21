@@ -18,6 +18,10 @@ const WEAPON_PATH: Record<WeaponId, string> = {
   auto: 'M9 1h12v8h-3v2h12v3H17v3h-4v6H9v-6H1v-6h10V9H9V1z',
   // pump: long barrel, scope, pump handle
   pump: 'M11 5h8v4h-2v2h15v3h-6v3h-5v-3h-4v3h-4v6H9v-6H1v-6h10V9h-2V5h2z',
+  // dual sidearms: two pistols, stacked
+  dual: 'M2 4h13v4h7v2h-7v1h-3v5H8v-5H6v-1H2zM10 16h13v4h7v2h-7v1h-3v5h-4v-5h-2v-1h-4z',
+  // splat launcher: fat tube, drum, grip
+  launcher: 'M1 10h27v-2h3v10h-3v-2H17v3h-3v6h-4v-6H7v-3H1zM12 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8z',
 };
 /** Paint splat (the "marked" verb in the feed). */
 const SPLAT_PATH = 'M16 4c2 0 2 4 4 4s3-3 5-1-1 4 0 6 5 1 5 3-4 2-4 4 3 4 1 6-4-1-6 0-1 4-5 4-2-4-4-4-4 3-6 1 1-4 0-6-5-1-5-3 4-1 4-3-3-4-1-6 4 1 6 0 2-4 5-4zM27 3a2 2 0 1 1 0 4 2 2 0 0 1 0-4zM4 25a2 2 0 1 1 0 4 2 2 0 0 1 0-4z';
@@ -237,6 +241,33 @@ export class Hud {
     this.streak.classList.remove('show');
     void this.streak.offsetWidth;
     this.streak.classList.add('show');
+  }
+
+  // ----- pickups -----
+  private buffEl: HTMLElement | null = null;
+  private toastEl: HTMLElement | null = null;
+  private toastTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Running power-ups with seconds left, above the hits. */
+  setBuffs(list: Array<{ label: string; color: string; left: number }>) {
+    if (!this.buffEl) {
+      this.buffEl = el('div', 'buffs');
+      this.buffEl.style.cssText = 'position:absolute;left:24px;bottom:96px;display:flex;flex-direction:column;gap:6px;font-weight:700;font-size:14px;letter-spacing:0.08em;pointer-events:none';
+      this.root.appendChild(this.buffEl);
+    }
+    this.buffEl.innerHTML = list.map(b => `<div style="color:${b.color};text-shadow:0 1px 3px #000">${esc(b.label.toUpperCase())} <span style="opacity:0.8">${b.left}s</span></div>`).join('');
+  }
+  /** A short line under the crosshair: what you just picked up. */
+  toast(text: string, color: string) {
+    if (!this.toastEl) {
+      this.toastEl = el('div', 'toast');
+      this.toastEl.style.cssText = 'position:absolute;left:50%;top:62%;transform:translateX(-50%);font-weight:800;font-size:20px;letter-spacing:0.1em;text-shadow:0 2px 6px #000;pointer-events:none;transition:opacity 0.3s';
+      this.root.appendChild(this.toastEl);
+    }
+    this.toastEl.textContent = text;
+    this.toastEl.style.color = color;
+    this.toastEl.style.opacity = '1';
+    if (this.toastTimer) clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => { if (this.toastEl) this.toastEl.style.opacity = '0'; }, 1600);
   }
 
   // ----- grenades workstream addition -----

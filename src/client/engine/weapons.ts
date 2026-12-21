@@ -37,12 +37,19 @@ const RECOIL: Record<WeaponId, RecoilDef> = {
     ret: 8, punch: 0.006, fov: 0, heat: 0.004, vmKick: 0.32,
   },
   pump:   { climb: () => WEAPONS.pump.recoil, drift: () => jitter(0.006), ret: 3, punch: 0.04, fov: 4, heat: 0, vmKick: 1.5 },
+  // two sidearms: alternate hands, a little wander, sprays if you hold it
+  dual:   { climb: () => WEAPONS.dual.recoil, drift: i => (i % 2 ? 1 : -1) * 0.004 + jitter(0.006), ret: 12, punch: 0.008, fov: 0, heat: 0.008, vmKick: 0.35 },
+  launcher: { climb: () => WEAPONS.launcher.recoil, drift: () => jitter(0.01), ret: 5, punch: 0.06, fov: 5, heat: 0, vmKick: 1.8 },
 };
 export function recoilDef(w: WeaponId) { return RECOIL[w]; }
 
 export class Weapons {
   current: WeaponId = DEFAULT_PRIMARY;
   primary: WeaponId = DEFAULT_PRIMARY;
+  /** Slot 2: the pistol, or dual sidearms once found this life. */
+  sidearm: WeaponId = 'pistol';
+  /** Slot 4: a power weapon found this life (the launcher), else null. */
+  power: WeaponId | null = null;
   mag = Object.fromEntries(Object.values(WEAPONS).map(w => [w.id, w.mag])) as Record<WeaponId, number>;
   reserve = Object.fromEntries(Object.values(WEAPONS).map(w => [w.id, w.reserve])) as Record<WeaponId, number>;
   reloadingUntil = 0;
@@ -58,30 +65,60 @@ export class Weapons {
 
   constructor(private bullets: MapBox[]) {}
 
+  /** New map: shots ray against its boxes. */
+  setBoxes(bullets: MapBox[]) { this.bullets = bullets; }
+
+  /** A weapon pad: the weapon joins its slot (full ammo) and goes in your hands. Again = a refill. */
+  give(w: WeaponId) {
+    const d = WEAPONS[w];
+    if (d.slot === 2) this.sidearm = w;
+    else if (d.slot === 4) this.power = w;
+    this.mag[w] = d.mag; this.reserve[w] = d.reserve;
+    if (this.current !== w) { this.current = w; this.reloadingUntil = 0; this.scoped = false; this.nextShotAt = Math.max(this.nextShotAt, performance.now() + 250); }
+  }
+
+  /** Weapons you carry right now, slot order. */
+  carried(): WeaponId[] { return [this.primary, this.sidearm, 'tag', ...(this.power ? [this.power] : [])]; }
+
+  /** True when any carried weapon is short of its full reserve (a paint pod would help). */
+  wantsPaint(): boolean {
+    return this.carried().some(w => WEAPONS[w].mag > 0 && !WEAPONS[w].found && this.reserve[w] + this.mag[w] < WEAPONS[w].reserve + WEAPONS[w].mag);
+  }
+
+  /** Paint pod: each carried loadout weapon gets `share` of its full reserve back, capped at full. */
+  addPaint(share: number) {
+    for (const w of this.carried()) {
+      const d = WEAPONS[w];
+      if (d.mag === 0 || d.found) continue;
+      this.reserve[w] = Math.min(d.reserve + d.mag - this.mag[w], this.reserve[w] + Math.ceil(d.reserve * share));
+    }
+  }
+
   get def() { return WEAPONS[this.current]; }
   get reloading() { return performance.now() < this.reloadingUntil; }
 
   /** Full refill (on spawn). */
   refill() {
     for (const w of Object.keys(WEAPONS) as WeaponId[]) { this.mag[w] = WEAPONS[w].mag; this.reserve[w] = WEAPONS[w].reserve; }
+    this.sidearm = 'pistol'; this.power = null;
     this.reloadingUntil = 0; this.current = this.primary; this.scoped = false; this.spreadHeat = 0;
     this.recoilPitch = 0; this.recoilYaw = 0; this.punch = 0; this.fovPunch = 0; this.burst = 0;
   }
 
   setPrimary(w: WeaponId) { if (PRIMARY_WEAPONS.includes(w)) { this.primary = w; if (WEAPONS[this.current].slot === 1) this.current = w; } }
 
-  switchSlot(slot: 1 | 2 | 3) {
-    const w: WeaponId = slot === 1 ? this.primary : slot === 2 ? 'pistol' : 'tag';
-    if (w === this.current) return false;
+  switchSlot(slot: 1 | 2 | 3 | 4) {
+    const w: WeaponId | null = slot === 1 ? this.primary : slot === 2 ? this.sidearm : slot === 3 ? 'tag' : this.power;
+    if (!w || w === this.current) return false;
     this.current = w; this.reloadingUntil = 0; this.scoped = false;
     this.nextShotAt = Math.max(this.nextShotAt, performance.now() + 250);
     return true;
   }
 
   cycle(dir: number) {
-    const order: Array<1 | 2 | 3> = [1, 2, 3];
+    const order: Array<1 | 2 | 3 | 4> = this.power ? [1, 2, 3, 4] : [1, 2, 3];
     const i = order.indexOf(WEAPONS[this.current].slot);
-    this.switchSlot(order[(i + (dir > 0 ? 1 : 2)) % 3]);
+    this.switchSlot(order[(i + (dir > 0 ? 1 : order.length - 1)) % order.length]);
   }
 
   startReload(): boolean {
@@ -155,6 +192,11 @@ export class Weapons {
     this.burst++;
     this.lastShotAt = now;
     this.spreadHeat = Math.min(6, this.spreadHeat + 1);
+    // the launcher's ball flies on the server; nothing to ray here
+    if (d.proj) {
+      const dir = forward(aimYaw, aimPitch);
+      return { w: d.id, o: eye, dirs: [dir], hits: [], ends: [[eye[0] + dir[0] * 2, eye[1] + dir[1] * 2, eye[2] + dir[2] * 2]], pellet: [null], wall: [false] };
+    }
     const dirs: Vec3[] = [];
     const hits: HitReport[] = [];
     const ends: Vec3[] = [];
